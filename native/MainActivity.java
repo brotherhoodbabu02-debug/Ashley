@@ -182,13 +182,13 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                     opts.inJustDecodeBounds = true;
                     BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
                     int sample = 1;
-                    while (opts.outWidth / sample > 360 || opts.outHeight / sample > 360) {
+                    while (opts.outWidth / sample > 960 || opts.outHeight / sample > 960) {
                         sample *= 2;
                     }
                     opts.inJustDecodeBounds = false;
                     opts.inSampleSize = sample;
                     Bitmap bmp = BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
-                    return bitmapToDataUri(bmp, 180, 180, 62);
+                    return bitmapToDataUri(bmp, 480, 480, 88);
                 }
             } catch (Exception ignored) {
             } finally {
@@ -203,14 +203,14 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mediaId > 0) {
                     Uri itemUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, mediaId);
                     try {
-                        thumb = cr.loadThumbnail(itemUri, new Size(240, 320), null);
+                        thumb = cr.loadThumbnail(itemUri, new Size(512, 512), null);
                     } catch (Exception ignored) {}
                 }
                 if (thumb == null && dataPath != null) {
                     thumb = ThumbnailUtils.createVideoThumbnail(dataPath, MediaStore.Images.Thumbnails.MINI_KIND);
                 }
                 if (thumb != null) {
-                    return bitmapToDataUri(thumb, 220, 300, 62);
+                    return bitmapToDataUri(thumb, 480, 640, 85);
                 }
             } catch (Exception ignored) {}
             return "";
