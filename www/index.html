@@ -858,6 +858,72 @@
       repeat: (c = 'w-5 h-5') => `<svg class="${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/></svg>`
     };
 
+    // Free Official 600x600 HD Album Cover Fetcher (iTunes India API — no key needed, removes SenSongs/My3Songs watermarks)
+    function loadSavedAlbumCovers() {
+      try { return JSON.parse(localStorage.getItem('clayhub_hd_album_covers') || '{}'); } catch (e) { return {}; }
+    }
+    function saveAlbumCoverOverride(albumName, url) {
+      if (!albumName || !url) return;
+      try {
+        const map = loadSavedAlbumCovers();
+        map[albumName] = url;
+        localStorage.setItem('clayhub_hd_album_covers', JSON.stringify(map));
+      } catch (e) {}
+      TRACKS.forEach(t => {
+        if ((t.album || 'Single Tracks') === albumName) t.artUrl = url;
+      });
+    }
+    function cleanAlbumQuery(name) {
+      return String(name || '')
+        .replace(/\(.*?\)|\[.*?\]/g, ' ')
+        .replace(/\b(masstamilan|sensongs|my3songs|naasongs|mp3|com|dev|co|in|org|www|download|songs|ost|original motion picture soundtrack)\b/ig, ' ')
+        .replace(/[-_.,]+/g, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+    }
+    async function fetchHdAlbumCover(albumName, silent = false) {
+      const q = cleanAlbumQuery(albumName);
+      if (!q || q.toLowerCase() === 'download' || q.toLowerCase() === 'music' || q.toLowerCase() === 'phone music') {
+        if (!silent) showToast('Pick a custom photo for generic folder "' + albumName + '"');
+        return false;
+      }
+      try {
+        if (!silent) showToast('✨ Fetching official HD cover for ' + q + '...');
+        const url = 'https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&entity=album&country=IN&limit=3';
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('iTunes API error');
+        const data = await res.json();
+        const hit = (data.results || []).find(r => r.artworkUrl100);
+        if (hit && hit.artworkUrl100) {
+          const hdUrl = hit.artworkUrl100.replace(/100x100bb/i, '600x600bb');
+          saveAlbumCoverOverride(albumName, hdUrl);
+          if (!silent) {
+            showToast('✅ Clean 600x600 HD cover updated for ' + albumName);
+            renderView();
+            updateMiniPlayer();
+          }
+          return true;
+        }
+        if (!silent) showToast('No official cover found for "' + q + '". Try Pick Photo.');
+        return false;
+      } catch (e) {
+        if (!silent) showToast('Could not fetch HD cover (check internet).');
+        return false;
+      }
+    }
+    async function fetchAllHdAlbumCovers() {
+      const albums = getAlbumsList();
+      showToast('✨ Updating HD covers for ' + albums.length + ' albums...');
+      let updated = 0;
+      for (const alb of albums) {
+        const ok = await fetchHdAlbumCover(alb.name, true);
+        if (ok) updated++;
+      }
+      renderView();
+      updateMiniPlayer();
+      showToast('✅ Updated ' + updated + ' albums with clean official HD covers!');
+    }
+
     function encodeNativeFileUrl(filePath) {
       if (!filePath) return '';
       return 'https://localhost/_capacitor_file_' + String(filePath).split('/').map(seg => encodeURIComponent(seg)).join('/');
@@ -2110,7 +2176,7 @@
               <button type="button" data-open-detail="${v.id}" class="clay-card clay-card-hover p-0 overflow-hidden text-left cursor-pointer group rounded-[20px]">
                 <div class="relative aspect-[3/4] w-full overflow-hidden bg-black/20">
                   ${v.poster ? `
-                    <img src="${v.poster}" alt="${v.title}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                    <img src="${v.poster}" alt="${v.title}" class="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300" />
                   ` : `
                     <div class="w-full h-full flex items-center justify-center text-5xl" style="background: linear-gradient(160deg, ${v.palette[0]}, ${v.deepBg || v.palette[2]});">${v.emoji}</div>
                   `}
@@ -2223,10 +2289,13 @@
       const map = new Map();
       TRACKS.forEach(t => {
         const alb = t.album || 'Single Tracks';
+        const savedOverrides = loadSavedAlbumCovers();
+        const bestArt = savedOverrides[alb] || t.artUrl || '';
+        if (savedOverrides[alb] && t.artUrl !== savedOverrides[alb]) t.artUrl = savedOverrides[alb];
         if (!map.has(alb)) {
-          map.set(alb, { name: alb, artist: t.artist.split('•')[0].trim(), grad: t.grad, emoji: t.emoji, artUrl: t.artUrl || '', format: t.format || 'MP3', tracks: [] });
-        } else if (!map.get(alb).artUrl && t.artUrl) {
-          map.get(alb).artUrl = t.artUrl;
+          map.set(alb, { name: alb, artist: t.artist.split('•')[0].trim(), grad: t.grad, emoji: t.emoji, artUrl: bestArt, format: t.format || 'MP3', tracks: [] });
+        } else if (!map.get(alb).artUrl && bestArt) {
+          map.get(alb).artUrl = bestArt;
         }
         map.get(alb).tracks.push(t);
       });
@@ -2412,14 +2481,20 @@
             <div class="space-y-4">
               <button id="backToAlbumsBtn" type="button" class="clay-pill px-4 py-1.5 text-xs font-extrabold cursor-pointer">← All Albums</button>
               <div class="clay-card clay-peach p-5 flex flex-col sm:flex-row items-center gap-5 text-center sm:text-left">
-                <div class="w-28 h-28 sm:w-32 sm:h-32 rounded-[26px] shrink-0 flex items-center justify-center text-5xl shadow-xl" style="background:${alb.grad};">${alb.emoji}</div>
+                <div class="w-32 h-32 sm:w-36 sm:h-36 rounded-[24px] shrink-0 overflow-hidden flex items-center justify-center text-5xl shadow-xl" style="background:${alb.grad};">
+                  ${alb.artUrl ? `<img src="${alb.artUrl}" alt="${alb.name}" class="w-full h-full object-cover object-top" />` : alb.emoji}
+                </div>
                 <div class="min-w-0 flex-1">
                   <div class="text-[11px] font-extrabold uppercase tracking-wider text-[#b85c42] dark:text-[#f8a98e]">Offline Album • ${alb.format}</div>
                   <h2 class="text-2xl font-black mt-0.5 truncate">${alb.name}</h2>
                   <p class="text-xs text-muted font-bold mt-1">${alb.artist} • ${alb.tracks.length} songs</p>
                   <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-3.5">
-                    <button type="button" data-play="${alb.tracks[0].id}" class="clay-btn clay-btn-coral px-5 py-2 text-xs font-extrabold">▶ Play Album</button>
-                    <button id="shuffleVibeBtn" type="button" class="clay-pill px-4 py-2 text-xs font-extrabold cursor-pointer">🔀 Shuffle</button>
+                    <button type="button" data-play="${alb.tracks[0].id}" class="clay-btn clay-btn-coral px-5 py-2 text-xs font-extrabold inline-flex items-center gap-1.5">${UI_ICONS.play('w-3.5 h-3.5')}<span>Play Album</span></button>
+                    <button id="fetchSingleAlbumCoverBtn" type="button" class="clay-pill px-3.5 py-2 text-xs font-extrabold cursor-pointer">✨ HD Cover</button>
+                    <label class="clay-pill px-3.5 py-2 text-xs font-extrabold cursor-pointer">
+                      🖼️ Pick Photo
+                      <input id="customAlbumCoverInput" type="file" accept="image/*" class="hidden" />
+                    </label>
                   </div>
                 </div>
               </div>
@@ -2430,20 +2505,28 @@
           `;
         } else {
           bodyHtml = `
-            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4 -mx-1 sm:mx-0">
-              ${albums.map(alb => `
-                <button type="button" data-open-album="${alb.name}" class="clay-card clay-card-hover p-0 overflow-hidden text-left cursor-pointer group rounded-[20px]">
-                  <div class="relative aspect-square w-full flex items-center justify-center text-5xl overflow-hidden" style="background:${alb.grad};">
-                    ${alb.artUrl ? `<img src="${alb.artUrl}" alt="${alb.name}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />` : `<span class="group-hover:scale-110 transition-transform duration-300">${alb.emoji}</span>`}
-                    <span class="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/50 backdrop-blur-sm text-[9px] font-black text-white">${alb.tracks.length} ${alb.tracks.length === 1 ? 'track' : 'tracks'}</span>
-                    <span class="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white/95 text-[#222] shadow-lg flex items-center justify-center group-hover:scale-110 transition-transform">${UI_ICONS.play('w-4 h-4')}</span>
-                  </div>
-                  <div class="px-2.5 py-2.5">
-                    <div class="font-black text-[13px] sm:text-sm truncate leading-snug">${alb.name}</div>
-                    <div class="text-[11px] text-muted font-semibold truncate mt-0.5">${alb.artist}</div>
-                  </div>
+            <div class="space-y-3">
+              <div class="flex items-center justify-between gap-2 px-0.5">
+                <span class="text-xs font-extrabold text-muted">${albums.length} offline albums</span>
+                <button id="fetchAllAlbumCoversBtn" type="button" class="clay-pill px-3.5 py-1.5 text-[11px] font-extrabold text-[#d9714b] dark:text-[#f79d79] cursor-pointer hover:scale-105 transition-transform">
+                  ✨ Fix All HD Covers
                 </button>
-              `).join('')}
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4 -mx-1 sm:mx-0">
+                ${albums.map(alb => `
+                  <button type="button" data-open-album="${alb.name}" class="clay-card clay-card-hover p-0 overflow-hidden text-left cursor-pointer group rounded-[20px]">
+                    <div class="relative aspect-square w-full flex items-center justify-center text-5xl overflow-hidden" style="background:${alb.grad};">
+                      ${alb.artUrl ? `<img src="${alb.artUrl}" alt="${alb.name}" class="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300" />` : `<span class="group-hover:scale-110 transition-transform duration-300">${alb.emoji}</span>`}
+                      <span class="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/50 backdrop-blur-sm text-[9px] font-black text-white">${alb.tracks.length} ${alb.tracks.length === 1 ? 'track' : 'tracks'}</span>
+                      <span class="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white/95 text-[#222] shadow-lg flex items-center justify-center group-hover:scale-110 transition-transform">${UI_ICONS.play('w-4 h-4')}</span>
+                    </div>
+                    <div class="px-2.5 py-2.5">
+                      <div class="font-black text-[13px] sm:text-sm truncate leading-snug">${alb.name}</div>
+                      <div class="text-[11px] text-muted font-semibold truncate mt-0.5">${alb.artist}</div>
+                    </div>
+                  </button>
+                `).join('')}
+              </div>
             </div>
           `;
         }
@@ -3712,6 +3795,32 @@
           renderView();
         });
       });
+
+      const fetchAllAlbumCoversBtn = document.getElementById('fetchAllAlbumCoversBtn');
+      if (fetchAllAlbumCoversBtn) {
+        fetchAllAlbumCoversBtn.addEventListener('click', () => fetchAllHdAlbumCovers());
+      }
+      const fetchSingleAlbumCoverBtn = document.getElementById('fetchSingleAlbumCoverBtn');
+      if (fetchSingleAlbumCoverBtn) {
+        fetchSingleAlbumCoverBtn.addEventListener('click', () => {
+          if (state.selectedAlbum) fetchHdAlbumCover(state.selectedAlbum, false);
+        });
+      }
+      const customAlbumCoverInput = document.getElementById('customAlbumCoverInput');
+      if (customAlbumCoverInput) {
+        customAlbumCoverInput.addEventListener('change', (e) => {
+          const f = (e.target.files || [])[0];
+          if (!f || !state.selectedAlbum) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            saveAlbumCoverOverride(state.selectedAlbum, reader.result);
+            showToast('🖼️ Custom album cover saved!');
+            renderView();
+            updateMiniPlayer();
+          };
+          reader.readAsDataURL(f);
+        });
+      }
       const backToAlbumsBtn = document.getElementById('backToAlbumsBtn');
       if (backToAlbumsBtn) backToAlbumsBtn.addEventListener('click', () => { state.selectedAlbum = null; renderView(); });
 
