@@ -1,0 +1,378 @@
+package com.clayhub.app;
+
+import android.Manifest;
+import android.app.AppOpsManager;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStats;
+import android.app.usage.UsageStatsManager;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.net.Uri;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Process;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+
+import com.getcapacitor.BridgeActivity;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+public class MainActivity extends BridgeActivity implements SensorEventListener {
+
+    private static final int REQ_PERMS = 1001;
+    private SensorManager sensorManager;
+    private int currentStepsToday = 0;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            WebView wv = this.bridge.getWebView();
+            wv.addJavascriptInterface(new ClayNativeBridge(this), "ClayNative");
+        }
+
+        requestRuntimePermissions();
+        initStepSensor();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().postDelayed(() -> {
+                if (this.bridge != null && this.bridge.getWebView() != null) {
+                    this.bridge.getWebView().evaluateJavascript(
+                        "if(window.onClayNativeReady){window.onClayNativeReady();}", null
+                    );
+                }
+            }, 400);
+        }
+    }
+
+    private void requestRuntimePermissions() {
+        List<String> needed = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.READ_MEDIA_AUDIO);
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.READ_MEDIA_VIDEO);
+            }
+        } else {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.ACTIVITY_RECOGNITION);
+            }
+        }
+        if (!needed.isEmpty()) {
+            ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), REQ_PERMS);
+        }
+    }
+
+    private void initStepSensor() {
+        try {
+            sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+            if (sensorManager != null) {
+                Sensor stepSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
+                if (stepSensor != null) {
+                    sensorManager.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_UI);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (event.sensor.getType() == Sensor.TYPE_STEP_COUNTER && event.values.length > 0) {
+            int totalSinceBoot = (int) event.values[0];
+            String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+            SharedPreferences prefs = getSharedPreferences("clayhub_steps", MODE_PRIVATE);
+            String savedDay = prefs.getString("day", "");
+            int baseSteps = prefs.getInt("base", -1);
+            if (!today.equals(savedDay) || baseSteps < 0 || totalSinceBoot < baseSteps) {
+                baseSteps = totalSinceBoot;
+                prefs.edit().putString("day", today).putInt("base", baseSteps).apply();
+            }
+            currentStepsToday = Math.max(0, totalSinceBoot - baseSteps);
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+    public class ClayNativeBridge {
+        private final Context ctx;
+
+        ClayNativeBridge(Context ctx) {
+            this.ctx = ctx;
+        }
+
+        @JavascriptInterface
+        public void requestAllPermissions() {
+            runOnUiThread(() -> requestRuntimePermissions());
+        }
+
+        @JavascriptInterface
+        public boolean hasUsagePermission() {
+            try {
+                AppOpsManager appOps = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
+                int mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.getPackageName());
+                return mode == AppOpsManager.MODE_ALLOWED;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void openUsageAccessSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(intent);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public int getBatteryLevel() {
+            try {
+                BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
+                if (bm != null) {
+                    return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                }
+            } catch (Exception ignored) {}
+            return 72;
+        }
+
+        @JavascriptInterface
+        public int getStepsToday() {
+            return currentStepsToday;
+        }
+
+        @JavascriptInterface
+        public void launchApp(String pkg) {
+            if (pkg == null || pkg.isEmpty()) return;
+            runOnUiThread(() -> {
+                try {
+                    Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(launch);
+                    }
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public String getUsageStatsJson() {
+            JSONObject result = new JSONObject();
+            JSONArray appsArr = new JSONArray();
+            int unlocks = 0;
+            try {
+                if (!hasUsagePermission()) return result.toString();
+                UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
+                if (usm == null) return result.toString();
+
+                Calendar cal = Calendar.getInstance();
+                cal.set(Calendar.HOUR_OF_DAY, 0);
+                cal.set(Calendar.MINUTE, 0);
+                cal.set(Calendar.SECOND, 0);
+                cal.set(Calendar.MILLISECOND, 0);
+                long start = cal.getTimeInMillis();
+                long end = System.currentTimeMillis();
+
+                Map<String, Long> pkgTimeMs = new HashMap<>();
+                Map<String, Integer> pkgOpens = new HashMap<>();
+
+                List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
+                if (stats != null) {
+                    for (UsageStats s : stats) {
+                        long fg = s.getTotalTimeInForeground();
+                        if (fg >= 60000) {
+                            String pkg = s.getPackageName();
+                            pkgTimeMs.put(pkg, pkgTimeMs.getOrDefault(pkg, 0L) + fg);
+                        }
+                    }
+                }
+
+                UsageEvents events = usm.queryEvents(start, end);
+                UsageEvents.Event ev = new UsageEvents.Event();
+                while (events != null && events.hasNextEvent()) {
+                    events.getNextEvent(ev);
+                    int t = ev.getEventType();
+                    if (t == UsageEvents.Event.KEYGUARD_HIDDEN) {
+                        unlocks++;
+                    } else if (t == UsageEvents.Event.ACTIVITY_RESUMED || t == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                        String pkg = ev.getPackageName();
+                        if (pkg != null) {
+                            pkgOpens.put(pkg, pkgOpens.getOrDefault(pkg, 0) + 1);
+                        }
+                    }
+                }
+
+                List> sorted = new ArrayList<>(pkgTimeMs.entrySet());
+                Collections.sort(sorted, (a, b) -> Long.compare(b.getValue(), a.getValue()));
+
+                PackageManager pm = ctx.getPackageManager();
+                int count = 0;
+                for (Map.Entry<String, Long> entry : sorted) {
+                    if (count >= 10) break;
+                    String pkg = entry.getKey();
+                    if (pkg.contains("launcher") || pkg.equals("com.android.systemui")) continue;
+                    String label = pkg;
+                    try {
+                        ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                        label = pm.getApplicationLabel(ai).toString();
+                    } catch (Exception ignored) {}
+
+                    int mins = (int) Math.max(1, entry.getValue() / 60000L);
+                    JSONObject obj = new JSONObject();
+                    obj.put("pkg", pkg);
+                    obj.put("name", label);
+                    obj.put("minutes", mins);
+                    obj.put("opens", pkgOpens.getOrDefault(pkg, 1));
+                    obj.put("icon", pickEmojiForApp(label));
+                    appsArr.put(obj);
+                    count++;
+                }
+
+                result.put("unlocks", unlocks);
+                result.put("apps", appsArr);
+            } catch (Exception ignored) {}
+            return result.toString();
+        }
+
+        private String pickEmojiForApp(String name) {
+            String n = name.toLowerCase(Locale.US);
+            if (n.contains("youtube")) return "▶️";
+            if (n.contains("insta")) return "📸";
+            if (n.contains("whats")) return "💬";
+            if (n.contains("chrome") || n.contains("browser")) return "🌐";
+            if (n.contains("music") || n.contains("spotify") || n.contains("oto")) return "🎵";
+            if (n.contains("termux") || n.contains("code")) return "💻";
+            if (n.contains("telegram")) return "✈️";
+            if (n.contains("camera") || n.contains("gallery") || n.contains("photo")) return "🖼️";
+            if (n.contains("clayhub")) return "✨";
+            return "📱";
+        }
+
+        @JavascriptInterface
+        public String getOfflineMusicJson() {
+            JSONArray arr = new JSONArray();
+            try {
+                ContentResolver cr = ctx.getContentResolver();
+                Uri uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                String[] proj = {
+                    MediaStore.Audio.Media.TITLE,
+                    MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.ALBUM,
+                    MediaStore.Audio.Media.DURATION,
+                    MediaStore.Audio.Media.SIZE,
+                    MediaStore.Audio.Media.DATA
+                };
+                String sel = MediaStore.Audio.Media.IS_MUSIC + "!= 0 AND " + MediaStore.Audio.Media.DURATION + " > 15000";
+                Cursor c = cr.query(uri, proj, sel, null, MediaStore.Audio.Media.DATE_ADDED + " DESC");
+                if (c != null) {
+                    int limit = 0;
+                    while (c.moveToNext() && limit < 80) {
+                        String title = c.getString(0);
+                        String artist = c.getString(1);
+                        String album = c.getString(2);
+                        long dur = c.getLong(3);
+                        long size = c.getLong(4);
+                        String dataPath = c.getString(5);
+                        if (dataPath == null) continue;
+                        File f = new File(dataPath);
+                        String folder = (f.getParentFile() != null) ? f.getParentFile().getName() : "Music";
+
+                        JSONObject obj = new JSONObject();
+                        obj.put("title", title != null ? title : f.getName());
+                        obj.put("artist", (artist != null && !artist.equals("<unknown>")) ? artist : "Unknown Artist");
+                        obj.put("album", (album != null && !album.equals("<unknown>")) ? album : folder);
+                        obj.put("durationMs", dur);
+                        obj.put("sizeMb", String.format(Locale.US, "%.1f", size / (1024.0 * 1024.0)));
+                        obj.put("folder", folder);
+                        obj.put("path", dataPath);
+                        arr.put(obj);
+                        limit++;
+                    }
+                    c.close();
+                }
+            } catch (Exception ignored) {}
+            return arr.toString();
+        }
+
+        @JavascriptInterface
+        public String getOfflineVideosJson() {
+            JSONArray arr = new JSONArray();
+            try {
+                ContentResolver cr = ctx.getContentResolver();
+                Uri uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                String[] proj = {
+                    MediaStore.Video.Media.DISPLAY_NAME,
+                    MediaStore.Video.Media.DURATION,
+                    MediaStore.Video.Media.SIZE,
+                    MediaStore.Video.Media.DATA
+                };
+                Cursor c = cr.query(uri, proj, null, null, MediaStore.Video.Media.DATE_ADDED + " DESC");
+                if (c != null) {
+                    int limit = 0;
+                    while (c.moveToNext() && limit < 40) {
+                        String name = c.getString(0);
+                        long dur = c.getLong(1);
+                        long size = c.getLong(2);
+                        String dataPath = c.getString(3);
+                        if (dataPath == null) continue;
+                        File f = new File(dataPath);
+                        String folder = (f.getParentFile() != null) ? f.getParentFile().getName() : "Movies";
+
+                        JSONObject obj = new JSONObject();
+                        obj.put("title", name != null ? name : f.getName());
+                        obj.put("durationMs", dur);
+                        obj.put("sizeMb", String.format(Locale.US, "%.1f", size / (1024.0 * 1024.0)));
+                        obj.put("folder", folder);
+                        obj.put("path", dataPath);
+                        arr.put(obj);
+                        limit++;
+                    }
+                    c.close();
+                }
+            } catch (Exception ignored) {}
+            return arr.toString();
+        }
+    }
+}
