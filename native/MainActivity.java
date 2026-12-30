@@ -244,14 +244,13 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                     }
                 }
 
-                List> sorted = new ArrayList<>(pkgTimeMs.entrySet());
-                Collections.sort(sorted, (a, b) -> Long.compare(b.getValue(), a.getValue()));
+                List<String> pkgs = new ArrayList<>(pkgTimeMs.keySet());
+                Collections.sort(pkgs, (a, b) -> Long.compare(pkgTimeMs.get(b), pkgTimeMs.get(a)));
 
                 PackageManager pm = ctx.getPackageManager();
                 int count = 0;
-                for (Map.Entry<String, Long> entry : sorted) {
+                for (String pkg : pkgs) {
                     if (count >= 10) break;
-                    String pkg = entry.getKey();
                     if (pkg.contains("launcher") || pkg.equals("com.android.systemui")) continue;
                     String label = pkg;
                     try {
@@ -259,7 +258,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                         label = pm.getApplicationLabel(ai).toString();
                     } catch (Exception ignored) {}
 
-                    int mins = (int) Math.max(1, entry.getValue() / 60000L);
+                    int mins = (int) Math.max(1, pkgTimeMs.get(pkg) / 60000L);
                     JSONObject obj = new JSONObject();
                     obj.put("pkg", pkg);
                     obj.put("name", label);
