@@ -549,6 +549,7 @@
       selectedArtist: null,
       selectedFolder: null,
       videoFolderFilter: 'All',
+      videoBrowseMode: 'all',
       activityFilter: 'All',
       activityDay: 'Today',
       activityCustomizeOpen: false,
@@ -898,19 +899,28 @@
       }
     }
 
+    function isBigOrExternalVideo(vid) {
+      if (!vid || !vid.rawPath) return false;
+      const mb = Number(vid.sizeMbNum || 0);
+      const extMatch = /\.(mkv|avi|ts|flv|mov|wmv|m2ts)$/i.test(vid.rawPath);
+      return mb >= 150 || extMatch;
+    }
+
     function openVideoExternally(vid) {
-      if (!vid || !vid.rawPath) {
+      if (!vid || (!vid.rawPath && !vid.mediaId)) {
         showToast('External player is available for phone storage videos.');
         return;
       }
-      if (window.ClayNative && window.ClayNative.openVideoExternal) {
-        const rv = document.getElementById('realVideoEl');
-        if (rv) rv.pause();
-        state.videoPlaying = false;
-        syncVlcPlayerUi();
-        window.ClayNative.openVideoExternal(vid.rawPath);
+      const rv = document.getElementById('realVideoEl');
+      if (rv) rv.pause();
+      state.videoPlaying = false;
+      syncVlcPlayerUi();
+      if (window.ClayNative && window.ClayNative.openVideoExternalById) {
+        window.ClayNative.openVideoExternalById(Number(vid.mediaId || 0), vid.rawPath || '');
+      } else if (window.ClayNative && window.ClayNative.openVideoExternal) {
+        window.ClayNative.openVideoExternal(vid.rawPath || '');
       } else {
-        showToast('Update MainActivity.java to open unsupported codecs in VLC / MX Player.');
+        showToast('Update MainActivity.java to play big/MKV movies in VLC or Phone Player.');
       }
     }
 
@@ -1870,9 +1880,18 @@
                 <span class="text-xs font-black bg-white/15 backdrop-blur-sm px-2.5 py-0.5 rounded-full">★ ${cur.rating || '8.8'}</span>
               </div>
 
-              <button id="detailBigPlayBtn" type="button" class="mt-6 w-[74px] h-[74px] rounded-full bg-white/25 hover:bg-white/35 border-2 border-white/55 backdrop-blur-md flex items-center justify-center text-3xl text-white shadow-2xl transition-transform hover:scale-105 active:scale-95 cursor-pointer" title="Play Movie">
-                ▶
-              </button>
+              <div class="mt-6 flex flex-col items-center gap-2.5">
+                <button id="detailBigPlayBtn" type="button" class="w-[74px] h-[74px] rounded-full bg-white/25 hover:bg-white/35 border-2 border-white/55 backdrop-blur-md flex items-center justify-center text-3xl text-white shadow-2xl transition-transform hover:scale-105 active:scale-95 cursor-pointer pl-1" title="Play Movie">
+                  ▶
+                </button>
+                ${cur.rawPath ? `
+                  <div class="flex flex-wrap items-center justify-center gap-2">
+                    <button id="detailExternalPlayBtn" type="button" class="px-4 py-1.5 rounded-full ${isBigOrExternalVideo(cur) ? 'bg-[#f28a63] text-white shadow-lg' : 'bg-white/15 hover:bg-white/25 text-white'} backdrop-blur-md text-xs font-extrabold cursor-pointer">
+                      🎬 ${isBigOrExternalVideo(cur) ? 'Play Big Movie in VLC / Phone Player' : 'Open in VLC / Phone Player'}
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
 
               <button id="detailShowMoreBtn" type="button" class="mt-5 text-xs font-extrabold text-white/85 hover:text-white flex flex-col items-center gap-0.5 cursor-pointer">
                 <span>${state.videoShowMore ? 'Show Less' : 'Show More'}</span>
@@ -1995,59 +2014,101 @@
         `;
       }
 
-      // SCREEN 1 (DEFAULT): CLEAN OFFLINE DOWNLOADED MOVIES POSTER ROW ONLY
+      // Build folder summaries for Folder-wise view
+      const folderGroupsMap = new Map();
+      VIDEOS.forEach(v => {
+        const fn = v.folder || v.category || 'Movies';
+        if (!folderGroupsMap.has(fn)) {
+          folderGroupsMap.set(fn, { name: fn, items: [], totalMb: 0, cover: v.poster || '' });
+        }
+        const g = folderGroupsMap.get(fn);
+        g.items.push(v);
+        g.totalMb += Number(v.sizeMbNum || 0);
+        if (!g.cover && v.poster) g.cover = v.poster;
+      });
+      const folderGroups = Array.from(folderGroupsMap.values());
+      const formatFolderSize = (mb) => mb >= 1024 ? ((mb / 1024).toFixed(1) + ' GB') : (mb > 0 ? (Math.round(mb) + ' MB') : 'Offline');
+
+      // SCREEN 1 (DEFAULT): ALL MOVIES (BIG HD 2-COL GRID) OR FOLDER-WISE VIEW
       return `
-        <!-- COMPACT FOLDER BAR + ADD LOCAL FILE -->
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2 overflow-x-auto pb-1">
-            ${vFolders.map(f => `
-              <button type="button" data-vfolder="${f}" class="px-3.5 py-1.5 rounded-2xl text-xs font-extrabold shrink-0 cursor-pointer transition-all ${state.videoFolderFilter === f ? 'clay-btn clay-btn-teal' : 'clay-pill'}">
-                ${f === 'All' ? '📁 All' : f}
-              </button>
-            `).join('')}
+        <!-- TOP MODE SWITCHER (ALL MOVIES / FOLDERS) + ADD FILE -->
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <button type="button" data-vbrowse="all" class="px-4 py-2 rounded-2xl text-xs font-extrabold cursor-pointer transition-all ${state.videoBrowseMode === 'all' ? 'clay-btn clay-btn-teal' : 'clay-pill'}">
+              🎬 All Videos
+            </button>
+            <button type="button" data-vbrowse="folders" class="px-4 py-2 rounded-2xl text-xs font-extrabold cursor-pointer transition-all ${state.videoBrowseMode === 'folders' ? 'clay-btn clay-btn-teal' : 'clay-pill'}">
+              📁 Folders (${folderGroups.length})
+            </button>
           </div>
-          <label class="clay-btn clay-btn-coral px-3.5 py-1.5 text-xs font-extrabold cursor-pointer inline-flex items-center gap-1 shrink-0">
+          <label class="clay-btn clay-btn-coral px-3.5 py-2 text-xs font-extrabold cursor-pointer inline-flex items-center gap-1 shrink-0">
             <span>+</span>
             <span>Add File</span>
             <input id="deviceVideoInput" type="file" accept="video/*" multiple class="hidden" />
           </label>
         </div>
 
-        <!-- DOWNLOADED MOVIES & VIDEOS POSTER ROW (2nd Image Style) -->
-        <section class="clay-card p-4 sm:p-5">
-          <div class="flex items-center justify-between mb-3.5">
-            <h2 class="font-black text-base sm:text-lg">${state.videoFolderFilter === 'All' ? 'Downloaded Movies & Videos' : state.videoFolderFilter}</h2>
-            <span class="text-xs text-muted font-bold">${vList.length} offline</span>
-          </div>
-
-          <div class="flex gap-3.5 overflow-x-auto pb-3 snap-x">
-            ${vList.map(v => `
-              <button type="button" data-open-detail="${v.id}" class="group w-36 sm:w-40 shrink-0 text-left snap-start cursor-pointer focus:outline-none">
-                <div class="relative aspect-[2/3] w-full rounded-[22px] overflow-hidden shadow-lg transition-transform duration-200 group-hover:-translate-y-1.5 bg-black/20">
-                  ${v.poster ? `
-                    <img src="${v.poster}" alt="${v.title}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
-                  ` : `
-                    <div class="w-full h-full flex items-center justify-center text-5xl" style="background: linear-gradient(160deg, ${v.palette[0]}, ${v.deepBg || v.palette[2]});">${v.emoji}</div>
-                  `}
-                  <div class="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between">
-                    <span class="px-2 py-0.5 rounded-full bg-black/50 backdrop-blur-sm text-[9px] font-black text-white">${v.quality || 'HD'}</span>
-                    <span class="text-xs drop-shadow">${v.fav ? '❤️' : ''}</span>
-                  </div>
-                  <div class="absolute inset-x-0 bottom-0 p-2.5 pt-8 bg-gradient-to-t from-black/85 via-black/35 to-transparent">
-                    <div class="text-white font-black text-xs leading-tight line-clamp-2 drop-shadow">${v.title}</div>
-                  </div>
-                </div>
-                <div class="mt-2 px-0.5">
-                  <div class="font-extrabold text-xs sm:text-sm truncate">${v.title}</div>
-                  <div class="flex items-center justify-between text-[11px] font-bold text-muted mt-0.5">
-                    <span><span class="text-[#f59e0b]">★</span> ${v.rating || '8.8'} &nbsp;•&nbsp; ${v.year || 2026}</span>
-                    <span class="text-[10px]">${v.size || ''}</span>
+        ${state.videoBrowseMode === 'folders' && state.videoFolderFilter === 'All' ? `
+          <!-- FOLDER-WISE BIG CARDS -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4 -mx-1 sm:mx-0">
+            ${folderGroups.map(fg => `
+              <button type="button" data-open-vfolder="${fg.name}" class="clay-card clay-card-hover p-0 overflow-hidden text-left cursor-pointer group rounded-[20px]">
+                <div class="relative aspect-[4/3] w-full overflow-hidden bg-black/20">
+                  ${fg.cover ? `<img src="${fg.cover}" alt="${fg.name}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />` : `<div class="w-full h-full flex items-center justify-center text-4xl bg-gradient-to-br from-[#629f95] to-[#3d7068]">📁</div>`}
+                  <div class="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent"></div>
+                  <span class="absolute top-2 left-2 px-2.5 py-0.5 rounded-full bg-black/55 backdrop-blur-sm text-[10px] font-black text-white">📁 ${fg.items.length} ${fg.items.length === 1 ? 'video' : 'videos'}</span>
+                  <div class="absolute bottom-2.5 left-2.5 right-2.5 text-white">
+                    <div class="font-black text-sm truncate drop-shadow">${fg.name}</div>
+                    <div class="text-[10px] font-bold text-white/80">${formatFolderSize(fg.totalMb)}</div>
                   </div>
                 </div>
               </button>
             `).join('')}
-          </div>          </div>
-        </section>
+          </div>
+        ` : `
+          <!-- FOLDER BACK BUTTON OR QUICK FILTER PILLS -->
+          ${state.videoBrowseMode === 'folders' ? `
+            <div class="flex items-center justify-between gap-2">
+              <button id="backToVFoldersBtn" type="button" class="clay-pill px-4 py-1.5 text-xs font-extrabold cursor-pointer">← All Folders</button>
+              <span class="text-xs font-extrabold text-muted">📁 ${state.videoFolderFilter} • ${vList.length} videos</span>
+            </div>
+          ` : `
+            <div class="flex items-center gap-2 overflow-x-auto pb-1">
+              ${vFolders.map(f => `
+                <button type="button" data-vfolder="${f}" class="px-3.5 py-1.5 rounded-2xl text-xs font-extrabold shrink-0 cursor-pointer transition-all ${state.videoFolderFilter === f ? 'clay-btn clay-btn-teal' : 'clay-pill'}">
+                  ${f === 'All' ? 'All (' + VIDEOS.length + ')' : '📁 ' + f}
+                </button>
+              `).join('')}
+            </div>
+          `}
+
+          <!-- BIG HD 2-COLUMN POSTER GRID -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4 -mx-1 sm:mx-0">
+            ${vList.map(v => `
+              <button type="button" data-open-detail="${v.id}" class="clay-card clay-card-hover p-0 overflow-hidden text-left cursor-pointer group rounded-[20px]">
+                <div class="relative aspect-[3/4] w-full overflow-hidden bg-black/20">
+                  ${v.poster ? `
+                    <img src="${v.poster}" alt="${v.title}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                  ` : `
+                    <div class="w-full h-full flex items-center justify-center text-5xl" style="background: linear-gradient(160deg, ${v.palette[0]}, ${v.deepBg || v.palette[2]});">${v.emoji}</div>
+                  `}
+                  <div class="absolute top-2 left-2 right-2 flex items-center justify-between gap-1">
+                    <span class="px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-sm text-[9px] font-black text-white">${v.size || v.quality || 'HD'}</span>
+                    <span class="px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-sm text-[9px] font-black text-white">${v.duration || ''}</span>
+                  </div>
+                  <span class="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white/95 text-[#333] shadow-lg flex items-center justify-center text-sm font-black pl-0.5 group-hover:scale-110 transition-transform">▶</span>
+                </div>
+                <div class="px-2.5 py-2.5">
+                  <div class="font-black text-[13px] sm:text-sm truncate leading-snug">${v.title}</div>
+                  <div class="flex items-center justify-between text-[11px] font-semibold text-muted mt-0.5">
+                    <span class="truncate">📁 ${v.folder || 'Movies'}</span>
+                    <span class="shrink-0 ml-1">${v.fav ? '❤️' : ''}</span>
+                  </div>
+                </div>
+              </button>
+            `).join('')}
+          </div>
+        `}
       `;
     }
 
@@ -3215,6 +3276,30 @@
         });
       }
 
+      document.querySelectorAll('[data-vbrowse]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.videoBrowseMode = btn.getAttribute('data-vbrowse');
+          if (state.videoBrowseMode === 'folders') state.videoFolderFilter = 'All';
+          renderView();
+        });
+      });
+
+      document.querySelectorAll('[data-open-vfolder]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.videoBrowseMode = 'folders';
+          state.videoFolderFilter = btn.getAttribute('data-open-vfolder');
+          renderView();
+        });
+      });
+
+      const backToVFoldersBtn = document.getElementById('backToVFoldersBtn');
+      if (backToVFoldersBtn) {
+        backToVFoldersBtn.addEventListener('click', () => {
+          state.videoFolderFilter = 'All';
+          renderView();
+        });
+      }
+
       document.querySelectorAll('[data-vfolder]').forEach(btn => {
         btn.addEventListener('click', () => {
           state.videoFolderFilter = btn.getAttribute('data-vfolder');
@@ -3334,9 +3419,22 @@
         detailFavBtn.addEventListener('click', () => toggleVideoFavorite(state.currentVideoId));
       }
 
+      const detailExternalPlayBtn = document.getElementById('detailExternalPlayBtn');
+      if (detailExternalPlayBtn) {
+        detailExternalPlayBtn.addEventListener('click', () => {
+          const cur = VIDEOS.find(v => v.id === state.currentVideoId);
+          openVideoExternally(cur);
+        });
+      }
+
       const detailBigPlayBtn = document.getElementById('detailBigPlayBtn');
       if (detailBigPlayBtn) {
         detailBigPlayBtn.addEventListener('click', () => {
+          const cur = VIDEOS.find(v => v.id === state.currentVideoId);
+          if (cur && isBigOrExternalVideo(cur) && window.ClayNative && (window.ClayNative.openVideoExternalById || window.ClayNative.openVideoExternal)) {
+            openVideoExternally(cur);
+            return;
+          }
           state.videoViewMode = 'player';
           state.videoHudVisible = true;
           playVideo(state.currentVideoId, true);
@@ -4028,6 +4126,8 @@
                 fav: false,
                 blobUrl: fileUrl,
                 rawPath: v.path || '',
+                mediaId: Number(v.mediaId || 0),
+                sizeMbNum: parseFloat(v.sizeMb || '0') || 0,
                 savedTimeSec: 0
               });
             });
