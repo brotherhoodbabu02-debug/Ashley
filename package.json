@@ -1,0 +1,16 @@
+{
+  "name": "clayhub-android",
+  "version": "1.0.0",
+  "description": "ClayHub 3D Claymorphism All-in-One Android App (Music, Offline Videos, Screen Time, Health & Data)",
+  "private": true,
+  "scripts": {
+    "cap:sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}

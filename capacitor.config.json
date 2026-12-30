@@ -1,0 +1,12 @@
+{
+  "appId": "com.clayhub.app",
+  "appName": "ClayHub",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#fbf6ef"
+  }
+}
