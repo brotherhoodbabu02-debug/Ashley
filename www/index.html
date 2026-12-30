@@ -836,36 +836,137 @@
       }, 1000);
     }
 
-    function playVideo(vidId) {
+    function encodeNativeFileUrl(filePath) {
+      if (!filePath) return '';
+      return 'https://localhost/_capacitor_file_' + String(filePath).split('/').map(seg => encodeURIComponent(seg)).join('/');
+    }
+
+    function syncVlcPlayerUi() {
+      const stage = document.getElementById('vlcFullscreenStage');
+      if (!stage) return;
+      const cur = VIDEOS.find(x => x.id === state.currentVideoId) || VIDEOS[0];
+      const showHud = state.videoHudVisible && !state.videoLocked;
+
+      ['vlcTopBar', 'vlcCenterBar', 'vlcBottomBar'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.toggle('opacity-100', showHud);
+        el.classList.toggle('pointer-events-auto', showHud);
+        el.classList.toggle('opacity-0', !showHud);
+        el.classList.toggle('pointer-events-none', !showHud);
+      });
+
+      const unlockWrap = document.getElementById('vlcUnlockWrap');
+      if (unlockWrap) unlockWrap.classList.toggle('hidden', !state.videoLocked);
+
+      const playBtn = document.getElementById('videoPlayToggleBtn');
+      if (playBtn) playBtn.textContent = state.videoPlaying ? '⏸' : '▶';
+
+      const muteBtn = document.getElementById('vidMuteToggleBtn');
+      if (muteBtn) muteBtn.textContent = state.videoMuted ? '🔇 Off' : '🔊 On';
+
+      const speedBtn = document.getElementById('videoSpeedBtn');
+      if (speedBtn) speedBtn.textContent = '⚡ ' + state.videoSpeed + 'x';
+
+      const fitBtn = document.getElementById('vidFitModeBtn');
+      if (fitBtn) fitBtn.textContent = state.videoFillMode ? '⬜ Fit' : '⬛ Fill';
+
+      const fsBtn = document.getElementById('vidFullscreenBtn');
+      if (fsBtn) {
+        fsBtn.textContent = state.videoLandscape ? '↩ Exit Full' : '⛶ Full';
+        fsBtn.classList.toggle('bg-[#f28a63]', state.videoLandscape);
+        fsBtn.classList.toggle('text-white', state.videoLandscape);
+        fsBtn.classList.toggle('bg-white/20', !state.videoLandscape);
+      }
+
+      const favBtn = document.getElementById('videoFavBtn');
+      if (favBtn && cur) favBtn.textContent = cur.fav ? '❤️' : '🤍';
+
+      stage.classList.toggle('vlc-landscape', state.videoLandscape && window.innerHeight > window.innerWidth);
+
+      const rv = document.getElementById('realVideoEl');
+      if (rv) {
+        rv.muted = state.videoMuted;
+        rv.playbackRate = state.videoSpeed;
+        rv.classList.toggle('object-cover', state.videoFillMode);
+        rv.classList.toggle('object-contain', !state.videoFillMode);
+      }
+      const cv = document.getElementById('clayVideoCanvas');
+      if (cv) {
+        cv.classList.toggle('object-cover', state.videoFillMode);
+        cv.classList.toggle('object-contain', !state.videoFillMode);
+      }
+    }
+
+    function openVideoExternally(vid) {
+      if (!vid || !vid.rawPath) {
+        showToast('External player is available for phone storage videos.');
+        return;
+      }
+      if (window.ClayNative && window.ClayNative.openVideoExternal) {
+        const rv = document.getElementById('realVideoEl');
+        if (rv) rv.pause();
+        state.videoPlaying = false;
+        syncVlcPlayerUi();
+        window.ClayNative.openVideoExternal(vid.rawPath);
+      } else {
+        showToast('Update MainActivity.java to open unsupported codecs in VLC / MX Player.');
+      }
+    }
+
+    function playVideo(vidId, forcePlay = false) {
       const target = VIDEOS.find(x => x.id === vidId);
       if (target && target.blobUrl) {
         stopVideoEngine();
         if (state.isPlaying) { state.isPlaying = false; stopAudioEngine(); updateMiniPlayer(); }
         const same = state.currentVideoId === vidId;
+        const existingRv = document.getElementById('realVideoEl');
         state.currentVideoId = vidId;
-        if (!same) {
-          state.videosWatched += 1;
-          logActivity('Video', '🎬', `Watched ${target.title}`);
+
+        if (!same || forcePlay) {
+          if (!same) {
+            state.videosWatched += 1;
+            logActivity('Video', '🎬', `Watched ${target.title}`);
+          }
+          state.videoProgressSec = Math.floor(target.savedTimeSec || 0);
         }
-        state.videoPlaying = same ? !state.videoPlaying : true;
+
+        // In-place toggle without re-rendering DOM (prevents video restarting from 00:00)
+        if (same && !forcePlay && state.videoViewMode === 'player' && existingRv) {
+          state.videoPlaying = !state.videoPlaying;
+          existingRv.playbackRate = state.videoSpeed;
+          existingRv.muted = state.videoMuted;
+          if (state.videoPlaying) existingRv.play().catch(() => {});
+          else existingRv.pause();
+          syncVlcPlayerUi();
+          return;
+        }
+
+        state.videoPlaying = forcePlay ? true : (same ? !state.videoPlaying : true);
         renderView();
         const rv = document.getElementById('realVideoEl');
         if (rv) {
+          rv.muted = state.videoMuted;
           rv.playbackRate = state.videoSpeed;
           if (state.videoPlaying) rv.play().catch(() => {});
           else rv.pause();
         }
         return;
       }
-      playSampleVideo(vidId);
+      playSampleVideo(vidId, forcePlay);
     }
 
-    function playSampleVideo(vidId) {
+    function playSampleVideo(vidId, forcePlay = false) {
       const same = state.currentVideoId === vidId;
-      if (same && state.videoPlaying) {
+      const existingCv = document.getElementById('clayVideoCanvas');
+      if (same && !forcePlay && state.videoPlaying) {
         state.videoPlaying = false;
         stopVideoEngine();
         drawVideoFrame();
+        if (state.videoViewMode === 'player' && existingCv) {
+          syncVlcPlayerUi();
+          return;
+        }
       } else {
         const isNew = !same;
         state.currentVideoId = vidId;
@@ -874,11 +975,14 @@
           state.videosWatched += 1;
           const v = VIDEOS.find(x => x.id === vidId);
           if (v) logActivity('Video', '🎬', `Watched ${v.title} — ${v.channel}`);
-          // Also add 5 mins to YouTube app usage
           const yt = APPS_USAGE.find(a => a.id === 'a1');
           if (yt) { yt.minutesToday += 5; yt.status = 'Running now'; }
         }
         startVideoEngine();
+        if (same && state.videoViewMode === 'player' && existingCv) {
+          syncVlcPlayerUi();
+          return;
+        }
       }
       renderView();
     }
@@ -1051,7 +1155,11 @@
       v.fav = !v.fav;
       showToast(v.fav ? `❤️ Liked video "${v.title}"` : `Removed "${v.title}" from Likes`);
       if (v.fav) logActivity('Video', '❤️', `Liked video ${v.title}`);
-      renderView();
+      if (state.videoViewMode === 'player' && document.getElementById('vlcFullscreenStage')) {
+        syncVlcPlayerUi();
+      } else {
+        renderView();
+      }
     }
 
     function renderNowPlayingSheet() {
@@ -1786,26 +1894,35 @@
             <!-- FULL BLEED VIDEO / CANVAS STAGE -->
             <div class="absolute inset-0 flex items-center justify-center bg-black">
               ${cur.blobUrl ? `
-                <video id="realVideoEl" src="${cur.blobUrl}" class="w-full h-full ${state.videoFillMode ? 'object-cover' : 'object-contain'} bg-black" playsinline></video>
+                <video id="realVideoEl" src="${cur.blobUrl}" preload="metadata" class="w-full h-full ${state.videoFillMode ? 'object-cover' : 'object-contain'} bg-black" playsinline></video>
               ` : `
                 <canvas id="clayVideoCanvas" width="960" height="540" class="w-full h-full ${state.videoFillMode ? 'object-cover' : 'object-contain'} block"></canvas>
               `}
             </div>
 
+            <!-- UNSUPPORTED CODEC / FORMAT FALLBACK OVERLAY -->
+            <div id="vlcErrorOverlay" class="hidden absolute inset-0 z-25 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center gap-3">
+              <div class="text-4xl">🎞️</div>
+              <div class="font-black text-base text-white">Format Not Supported in Built-in Player</div>
+              <p class="text-xs text-white/75 max-w-xs">This movie uses a format or audio codec (like MKV, HEVC, or AC3) that Android WebView cannot decode directly.</p>
+              <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                ${cur.rawPath ? `<button id="vlcExternalPlayBtn" type="button" class="px-4 py-2.5 rounded-full bg-[#f28a63] hover:bg-[#f79d79] text-white text-xs font-extrabold cursor-pointer shadow-lg">🎬 Open in Phone Player</button>` : ''}
+                <button id="vlcRetryPlayBtn" type="button" class="px-4 py-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold cursor-pointer">🔄 Retry</button>
+              </div>
+            </div>
+
             <!-- TAP LAYER TO TOGGLE HUD (when unlocked) -->
             <button id="videoStageTapBtn" type="button" class="absolute inset-0 z-10 bg-transparent cursor-pointer" aria-label="Toggle player controls"></button>
 
-            <!-- UNLOCK BUTTON (Only when Screen Lock is ON) -->
-            ${state.videoLocked ? `
-              <div class="relative z-30 p-4 flex justify-start">
-                <button id="vidLockToggleBtn" type="button" class="px-4 py-2 rounded-full bg-white/20 backdrop-blur-md text-xs font-extrabold text-white border border-white/30 cursor-pointer">
-                  🔒 Locked — Tap to Unlock
-                </button>
-              </div>
-            ` : ''}
+            <!-- UNLOCK BUTTON (Only visible when Screen Lock is ON) -->
+            <div id="vlcUnlockWrap" class="${state.videoLocked ? '' : 'hidden'} absolute top-4 left-4 z-30">
+              <button id="vidUnlockBtn" type="button" class="px-4 py-2 rounded-full bg-white/20 backdrop-blur-md text-xs font-extrabold text-white border border-white/30 cursor-pointer">
+                🔒 Locked — Tap to Unlock
+              </button>
+            </div>
 
             <!-- TOP CLEAN BAR -->
-            <div class="relative z-20 p-4 sm:p-5 bg-gradient-to-b from-black/80 via-black/40 to-transparent flex items-center justify-between gap-3 transition-opacity duration-200 ${hudClass}">
+            <div id="vlcTopBar" class="relative z-20 p-4 sm:p-5 bg-gradient-to-b from-black/80 via-black/40 to-transparent flex items-center justify-between gap-3 transition-opacity duration-200 ${hudClass}">
               <div class="flex items-center gap-3 min-w-0">
                 <button id="backToDetailBtn" type="button" class="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md flex items-center justify-center text-base font-black cursor-pointer shrink-0" title="Back">←</button>
                 <div class="min-w-0">
@@ -1814,13 +1931,14 @@
                 </div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
+                ${cur.rawPath ? `<button id="vlcTopExternalBtn" type="button" class="px-3 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md flex items-center justify-center text-xs font-extrabold cursor-pointer" title="Open in VLC / Phone Player">↗ Player</button>` : ''}
                 <button id="videoFavBtn" type="button" class="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md flex items-center justify-center text-sm cursor-pointer" title="Favorite">${cur.fav ? '❤️' : '🤍'}</button>
                 <button id="vidLockToggleBtn" type="button" class="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md flex items-center justify-center text-sm cursor-pointer" title="Lock Controls">🔓</button>
               </div>
             </div>
 
             <!-- CENTER VLC PLAY / PAUSE / SKIP CONTROLS -->
-            <div class="relative z-20 flex items-center justify-center gap-6 sm:gap-10 transition-opacity duration-200 ${hudClass}">
+            <div id="vlcCenterBar" class="relative z-20 flex items-center justify-center gap-6 sm:gap-10 transition-opacity duration-200 ${hudClass}">
               <button id="vidBack10Btn" type="button" class="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/45 hover:bg-black/65 border border-white/20 backdrop-blur-md flex flex-col items-center justify-center cursor-pointer" title="Rewind 10s">
                 <span class="text-sm leading-none">⏪</span>
                 <span class="text-[10px] font-black mt-0.5">10s</span>
@@ -1837,7 +1955,7 @@
             </div>
 
             <!-- BOTTOM CLEAN VLC SEEK + PLAYBACK / SOUND / FULL MODE BAR -->
-            <div class="relative z-20 p-4 sm:p-6 bg-gradient-to-t from-black/85 via-black/50 to-transparent space-y-3 transition-opacity duration-200 ${hudClass}">
+            <div id="vlcBottomBar" class="relative z-20 p-4 sm:p-6 bg-gradient-to-t from-black/85 via-black/50 to-transparent space-y-3 transition-opacity duration-200 ${hudClass}">
               <div class="flex items-center gap-3">
                 <span id="videoElapsed" class="text-xs font-bold text-white/90 w-12">${formatTime(state.videoProgressSec)}</span>
                 <input id="videoSeek" type="range" min="0" max="100" value="${pct}" class="w-full h-1.5 accent-[#f28a63] cursor-pointer" aria-label="Seek video" />
@@ -3091,20 +3209,40 @@
       const vidBack10Btn = document.getElementById('vidBack10Btn');
       if (vidBack10Btn) {
         vidBack10Btn.addEventListener('click', () => {
+          const cur = VIDEOS.find(v => v.id === state.currentVideoId) || VIDEOS[0];
           const rv = document.getElementById('realVideoEl');
-          if (rv) { rv.currentTime = Math.max(0, rv.currentTime - 10); }
-          else { state.videoProgressSec = Math.max(0, state.videoProgressSec - 10); renderView(); }
+          if (rv) {
+            rv.currentTime = Math.max(0, rv.currentTime - 10);
+            if (cur) cur.savedTimeSec = rv.currentTime;
+            state.videoProgressSec = Math.floor(rv.currentTime);
+          } else {
+            state.videoProgressSec = Math.max(0, state.videoProgressSec - 10);
+            if (cur) cur.savedTimeSec = state.videoProgressSec;
+            const elap = document.getElementById('videoElapsed');
+            const seek = document.getElementById('videoSeek');
+            if (elap) elap.textContent = formatTime(state.videoProgressSec);
+            if (seek && cur) seek.value = Math.min(100, Math.round((state.videoProgressSec / cur.durationSec) * 100));
+            drawVideoFrame();
+          }
         });
       }
       const vidFwd10Btn = document.getElementById('vidFwd10Btn');
       if (vidFwd10Btn) {
         vidFwd10Btn.addEventListener('click', () => {
+          const cur = VIDEOS.find(v => v.id === state.currentVideoId) || VIDEOS[0];
           const rv = document.getElementById('realVideoEl');
-          if (rv) { rv.currentTime = rv.currentTime + 10; }
-          else {
-            const cur = VIDEOS.find(v => v.id === state.currentVideoId) || VIDEOS[0];
+          if (rv) {
+            rv.currentTime = Math.min(rv.duration || (rv.currentTime + 10), rv.currentTime + 10);
+            if (cur) cur.savedTimeSec = rv.currentTime;
+            state.videoProgressSec = Math.floor(rv.currentTime);
+          } else {
             state.videoProgressSec = Math.min(cur.durationSec, state.videoProgressSec + 10);
-            renderView();
+            if (cur) cur.savedTimeSec = state.videoProgressSec;
+            const elap = document.getElementById('videoElapsed');
+            const seek = document.getElementById('videoSeek');
+            if (elap) elap.textContent = formatTime(state.videoProgressSec);
+            if (seek && cur) seek.value = Math.min(100, Math.round((state.videoProgressSec / cur.durationSec) * 100));
+            drawVideoFrame();
           }
         });
       }
@@ -3184,26 +3322,36 @@
       if (detailBigPlayBtn) {
         detailBigPlayBtn.addEventListener('click', () => {
           state.videoViewMode = 'player';
-          playVideo(state.currentVideoId);
+          state.videoHudVisible = true;
+          playVideo(state.currentVideoId, true);
         });
       }
 
-      // Video Player
+      // Video Player (in-place DOM updates — NEVER re-renders <video> so playback never restarts)
       const videoStageTapBtn = document.getElementById('videoStageTapBtn');
       if (videoStageTapBtn) {
         videoStageTapBtn.addEventListener('click', () => {
           if (state.videoLocked) return;
           state.videoHudVisible = !state.videoHudVisible;
-          renderView();
+          syncVlcPlayerUi();
         });
       }
 
       const vidLockToggleBtn = document.getElementById('vidLockToggleBtn');
       if (vidLockToggleBtn) {
         vidLockToggleBtn.addEventListener('click', () => {
-          state.videoLocked = !state.videoLocked;
-          state.videoHudVisible = !state.videoLocked;
-          renderView();
+          state.videoLocked = true;
+          state.videoHudVisible = false;
+          syncVlcPlayerUi();
+        });
+      }
+
+      const vidUnlockBtn = document.getElementById('vidUnlockBtn');
+      if (vidUnlockBtn) {
+        vidUnlockBtn.addEventListener('click', () => {
+          state.videoLocked = false;
+          state.videoHudVisible = true;
+          syncVlcPlayerUi();
         });
       }
 
@@ -3211,9 +3359,7 @@
       if (vidMuteToggleBtn) {
         vidMuteToggleBtn.addEventListener('click', () => {
           state.videoMuted = !state.videoMuted;
-          const rv = document.getElementById('realVideoEl');
-          if (rv) rv.muted = state.videoMuted;
-          renderView();
+          syncVlcPlayerUi();
           showToast(state.videoMuted ? '🔇 Sound Off' : '🔊 Sound On');
         });
       }
@@ -3222,7 +3368,7 @@
       if (vidFitModeBtn) {
         vidFitModeBtn.addEventListener('click', () => {
           state.videoFillMode = !state.videoFillMode;
-          renderView();
+          syncVlcPlayerUi();
           showToast(state.videoFillMode ? '⬛ Fill Screen Mode' : '⬜ Original Fit Mode');
         });
       }
@@ -3253,17 +3399,64 @@
             } catch (e) {}
             showToast('↩ Exited Horizontal Full Mode');
           }
-          renderView();
+          syncVlcPlayerUi();
         });
       }
 
-      // Sync realVideoEl controls & progress
+      const vlcExternalPlayBtn = document.getElementById('vlcExternalPlayBtn');
+      if (vlcExternalPlayBtn) {
+        vlcExternalPlayBtn.addEventListener('click', () => {
+          const cur = VIDEOS.find(v => v.id === state.currentVideoId);
+          openVideoExternally(cur);
+        });
+      }
+      const vlcTopExternalBtn = document.getElementById('vlcTopExternalBtn');
+      if (vlcTopExternalBtn) {
+        vlcTopExternalBtn.addEventListener('click', () => {
+          const cur = VIDEOS.find(v => v.id === state.currentVideoId);
+          openVideoExternally(cur);
+        });
+      }
+      const vlcRetryPlayBtn = document.getElementById('vlcRetryPlayBtn');
+      if (vlcRetryPlayBtn) {
+        vlcRetryPlayBtn.addEventListener('click', () => {
+          const errOv = document.getElementById('vlcErrorOverlay');
+          const rv = document.getElementById('realVideoEl');
+          if (errOv) errOv.classList.add('hidden');
+          if (rv) { rv.load(); rv.play().catch(() => {}); }
+        });
+      }
+
+      // Sync realVideoEl controls, resume time & codec error fallback
       const activeRealVid = document.getElementById('realVideoEl');
       if (activeRealVid) {
+        const curVidObj = VIDEOS.find(v => v.id === state.currentVideoId);
         activeRealVid.muted = state.videoMuted;
         activeRealVid.playbackRate = state.videoSpeed;
-        if (state.videoPlaying && activeRealVid.paused) activeRealVid.play().catch(() => {});
+        activeRealVid.addEventListener('loadedmetadata', () => {
+          if (curVidObj && curVidObj.savedTimeSec > 1 && activeRealVid.duration > 0 && curVidObj.savedTimeSec < activeRealVid.duration - 2) {
+            try { activeRealVid.currentTime = curVidObj.savedTimeSec; } catch (e) {}
+          }
+          const tot = document.getElementById('videoTotalDur');
+          if (tot && activeRealVid.duration > 0) tot.textContent = formatTime(activeRealVid.duration);
+        });
+        activeRealVid.addEventListener('error', () => {
+          state.videoPlaying = false;
+          syncVlcPlayerUi();
+          const errOv = document.getElementById('vlcErrorOverlay');
+          if (errOv) errOv.classList.remove('hidden');
+        });
+        activeRealVid.addEventListener('ended', () => {
+          if (curVidObj) curVidObj.savedTimeSec = 0;
+          state.videoProgressSec = 0;
+          state.videoPlaying = false;
+          syncVlcPlayerUi();
+        });
+        if (state.videoPlaying && activeRealVid.paused) {
+          activeRealVid.play().catch(() => {});
+        }
         activeRealVid.addEventListener('timeupdate', () => {
+          if (curVidObj) curVidObj.savedTimeSec = activeRealVid.currentTime;
           state.videoProgressSec = Math.floor(activeRealVid.currentTime);
           const elap = document.getElementById('videoElapsed');
           const seek = document.getElementById('videoSeek');
@@ -3276,13 +3469,13 @@
         });
       }
       const videoPlayToggleBtn = document.getElementById('videoPlayToggleBtn');
-      if (videoPlayToggleBtn) videoPlayToggleBtn.addEventListener('click', () => playVideo(state.currentVideoId));
+      if (videoPlayToggleBtn) videoPlayToggleBtn.addEventListener('click', () => playVideo(state.currentVideoId, false));
       const videoSpeedBtn = document.getElementById('videoSpeedBtn');
       if (videoSpeedBtn) {
         videoSpeedBtn.addEventListener('click', () => {
           const speeds = [0.5, 1, 1.5, 2];
           state.videoSpeed = speeds[(speeds.indexOf(state.videoSpeed) + 1) % speeds.length];
-          renderView();
+          syncVlcPlayerUi();
           showToast(`⚡ Playback speed: ${state.videoSpeed}x`);
         });
       }
@@ -3760,7 +3953,7 @@
             TRACKS.length = 0;
             mList.forEach((t, idx) => {
               const durSec = Math.max(10, Math.round((Number(t.durationMs) || 180000) / 1000));
-              const fileUrl = t.path ? ('https://localhost/_capacitor_file_' + encodeURI(t.path)) : '';
+              const fileUrl = encodeNativeFileUrl(t.path);
               TRACKS.push({
                 id: 'nat_m_' + idx,
                 album: t.album || 'Phone Music',
@@ -3791,7 +3984,7 @@
             vList.forEach((v, idx) => {
               const cleaned = cleanMovieFilename(v.title || 'Video');
               const durSec = Math.max(5, Math.round((Number(v.durationMs) || 120000) / 1000));
-              const fileUrl = v.path ? ('https://localhost/_capacitor_file_' + encodeURI(v.path)) : '';
+              const fileUrl = encodeNativeFileUrl(v.path);
               const folderName = v.folder || 'Movies';
               VIDEOS.push({
                 id: 'nat_v_' + idx,
@@ -3816,7 +4009,9 @@
                 palette: ['#3d7068', '#f28a63', '#162133'],
                 deepBg: '#141a24',
                 fav: false,
-                blobUrl: fileUrl
+                blobUrl: fileUrl,
+                rawPath: v.path || '',
+                savedTimeSec: 0
               });
             });
             state.currentVideoId = VIDEOS[0].id;
