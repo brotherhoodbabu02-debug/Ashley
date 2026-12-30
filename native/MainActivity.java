@@ -33,6 +33,7 @@ import android.util.Size;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
@@ -78,6 +79,24 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
 
         requestRuntimePermissions();
         initStepSensor();
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (MainActivity.this.bridge != null && MainActivity.this.bridge.getWebView() != null) {
+                    MainActivity.this.bridge.getWebView().evaluateJavascript(
+                        "(function(){return window.onClayAndroidBack ? window.onClayAndroidBack() : 'exit';})()",
+                        value -> {
+                            if (value != null && value.contains("exit")) {
+                                moveTaskToBack(true);
+                            }
+                        }
+                    );
+                } else {
+                    moveTaskToBack(true);
+                }
+            }
+        });
     }
 
     @Override
