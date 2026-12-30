@@ -4411,6 +4411,72 @@
       }
     }
 
+    let lastBackPressAt = 0;
+    window.onClayAndroidBack = function () {
+      try {
+        // 1. Close modal if open
+        const modal = document.getElementById('modalOverlay');
+        if (modal && !modal.classList.contains('hidden')) {
+          closeModal();
+          return 'handled';
+        }
+        // 2. Minimize Now Playing sheet if open
+        if (state.nowPlayingOpen) {
+          state.nowPlayingOpen = false;
+          renderNowPlayingSheet();
+          return 'handled';
+        }
+        // 3. Videos tab sub-screens (player -> detail -> list/folders)
+        if (state.activeTab === 'videos') {
+          if (state.videoViewMode === 'player') {
+            if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+            const rv = document.getElementById('realVideoEl');
+            if (rv) rv.pause();
+            state.videoPlaying = false;
+            state.videoLocked = false;
+            state.videoLandscape = false;
+            try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
+            state.videoHudVisible = true;
+            stopVideoEngine();
+            state.videoViewMode = 'detail';
+            renderView();
+            return 'handled';
+          }
+          if (state.videoViewMode === 'detail') {
+            state.videoViewMode = 'list';
+            renderView();
+            return 'handled';
+          }
+          if (state.videoBrowseMode === 'folders' && state.videoFolderFilter !== 'All') {
+            state.videoFolderFilter = 'All';
+            renderView();
+            return 'handled';
+          }
+        }
+        // 4. Music tab sub-screens (album / artist / folder detail -> grid)
+        if (state.activeTab === 'music') {
+          if (state.selectedAlbum) { state.selectedAlbum = null; renderView(); return 'handled'; }
+          if (state.selectedArtist) { state.selectedArtist = null; renderView(); return 'handled'; }
+          if (state.selectedFolder) { state.selectedFolder = null; renderView(); return 'handled'; }
+        }
+        // 5. Any non-Home tab -> go to Home (Dashboard)
+        if (state.activeTab !== 'dashboard') {
+          switchTab('dashboard');
+          return 'handled';
+        }
+        // 6. On Home tab -> double-tap back within 2s to exit
+        const now = Date.now();
+        if (now - lastBackPressAt < 2000) {
+          return 'exit';
+        }
+        lastBackPressAt = now;
+        showToast('Press back again to exit ClayHub');
+        return 'handled';
+      } catch (e) {
+        return 'exit';
+      }
+    };
+
     window.onClayNativeReady = function () {
       syncNativeAndroidData(true);
     };
