@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-android:
     runs-on: ubuntu-latest
@@ -75,6 +78,15 @@ jobs:
 
       - name: Rename APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk ClayHub-debug.apk
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: ClayHub Latest APK
+          body: "Latest ClayHub Android Debug APK (auto-built via GitHub Actions)."
+          files: ClayHub-debug.apk
+          make_latest: true
 
       - name: Upload ClayHub APK Artifact
         uses: actions/upload-artifact@v4
