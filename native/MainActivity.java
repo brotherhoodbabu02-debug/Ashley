@@ -41,7 +41,12 @@ import com.getcapacitor.BridgeActivity;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
 import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -422,6 +427,90 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 }
             } catch (Exception ignored) {}
             return arr.toString();
+        }
+
+        private String httpGetText(String urlStr) {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(urlStr);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android 14; Mobile)");
+                if (conn.getResponseCode() != 200) return "";
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+                return sb.toString();
+            } catch (Exception ignored) {
+                return "";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+
+        @JavascriptInterface
+        public String fetchMoviePosterJson(String query) {
+            JSONObject out = new JSONObject();
+            if (query == null || query.trim().isEmpty()) return out.toString();
+            try {
+                String q = query.trim();
+                String enc = URLEncoder.encode(q, "UTF-8").replace("+", "%20");
+                char first = Character.toLowerCase(q.charAt(0));
+                if (first < 'a' || first > 'z') first = 'x';
+                String imdbUrl = "https://v3.sg.media-imdb.com/suggestion/" + first + "/" + enc + ".json";
+                String body = httpGetText(imdbUrl);
+                if (!body.isEmpty()) {
+                    JSONObject root = new JSONObject(body);
+                    JSONArray list = root.optJSONArray("d");
+                    if (list != null) {
+                        for (int i = 0; i < list.length(); i++) {
+                            JSONObject item = list.optJSONObject(i);
+                            if (item == null) continue;
+                            JSONObject img = item.optJSONObject("i");
+                            if (img != null) {
+                                String imgUrl = img.optString("imageUrl", "");
+                                if (!imgUrl.isEmpty()) {
+                                    // Request crisp 500px vertical poster from IMDb CDN
+                                    if (imgUrl.contains("._V1_.")) {
+                                        imgUrl = imgUrl.replace("._V1_.", "._V1_UX500.");
+                                    }
+                                    out.put("poster", imgUrl);
+                                    out.put("title", item.optString("l", q));
+                                    out.put("year", item.optInt("y", 2026));
+                                    return out.toString();
+                                }
+                            }
+                        }
+                    }
+                }
+                // Fallback: iTunes India Movies 600x900 vertical poster
+                String itunesUrl = "https://itunes.apple.com/search?term=" + enc + "&entity=movie&country=IN&limit=3";
+                String ibody = httpGetText(itunesUrl);
+                if (!ibody.isEmpty()) {
+                    JSONObject iroot = new JSONObject(ibody);
+                    JSONArray res = iroot.optJSONArray("results");
+                    if (res != null && res.length() > 0) {
+                        JSONObject hit = res.optJSONObject(0);
+                        if (hit != null) {
+                            String art = hit.optString("artworkUrl100", "");
+                            if (!art.isEmpty()) {
+                                out.put("poster", art.replace("100x100bb", "600x900bb"));
+                                out.put("title", hit.optString("trackName", q));
+                                String rel = hit.optString("releaseDate", "");
+                                if (rel.length() >= 4) {
+                                    try { out.put("year", Integer.parseInt(rel.substring(0, 4))); } catch (Exception ignored) {}
+                                }
+                                return out.toString();
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            return out.toString();
         }
 
         @JavascriptInterface
