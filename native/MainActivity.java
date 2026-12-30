@@ -203,14 +203,14 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mediaId > 0) {
                     Uri itemUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, mediaId);
                     try {
-                        thumb = cr.loadThumbnail(itemUri, new Size(512, 512), null);
+                        thumb = cr.loadThumbnail(itemUri, new Size(640, 640), null);
                     } catch (Exception ignored) {}
                 }
                 if (thumb == null && dataPath != null) {
                     thumb = ThumbnailUtils.createVideoThumbnail(dataPath, MediaStore.Images.Thumbnails.MINI_KIND);
                 }
                 if (thumb != null) {
-                    return bitmapToDataUri(thumb, 480, 640, 85);
+                    return bitmapToDataUri(thumb, 600, 800, 88);
                 }
             } catch (Exception ignored) {}
             return "";
@@ -425,6 +425,40 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         }
 
         @JavascriptInterface
+        public void openVideoExternalById(long mediaId, String filePath) {
+            runOnUiThread(() -> {
+                try {
+                    Uri videoUri = null;
+                    if (mediaId > 0) {
+                        videoUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, mediaId);
+                    } else if (filePath != null && !filePath.isEmpty()) {
+                        ContentResolver cr = ctx.getContentResolver();
+                        String[] proj = { MediaStore.Video.Media._ID };
+                        Cursor c = cr.query(
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            proj,
+                            MediaStore.Video.Media.DATA + "=?",
+                            new String[]{ filePath },
+                            null
+                        );
+                        if (c != null) {
+                            if (c.moveToFirst()) {
+                                videoUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, c.getLong(0));
+                            }
+                            c.close();
+                        }
+                    }
+                    if (videoUri != null) {
+                        Intent intent = new Intent(Intent.ACTION_VIEW);
+                        intent.setDataAndType(videoUri, "video/*");
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(Intent.createChooser(intent, "Play video with"));
+                    }
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
         public void openVideoExternal(String filePath) {
             if (filePath == null || filePath.isEmpty()) return;
             runOnUiThread(() -> {
@@ -484,6 +518,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                         String thumbB64 = extractVideoThumbBase64(cr, mediaId, dataPath);
 
                         JSONObject obj = new JSONObject();
+                        obj.put("mediaId", mediaId);
                         obj.put("title", name != null ? name : f.getName());
                         obj.put("durationMs", dur);
                         obj.put("sizeMb", String.format(Locale.US, "%.1f", size / (1024.0 * 1024.0)));
