@@ -674,11 +674,44 @@
     function stopRealAudio() {
       const a = document.getElementById('realAudioEl');
       if (a) { a.pause(); }
+      if (window.ClayNative && window.ClayNative.pauseNativeAudio) {
+        try { window.ClayNative.pauseNativeAudio(); } catch (e) {}
+      }
     }
 
     function startAudioEngine() {
       stopAudioEngine();
       const item = getCurrentMedia();
+      // Use real Android Foreground MusicService so songs keep playing in background & screen-off!
+      if (item.rawPath && window.ClayNative && window.ClayNative.playNativeAudio) {
+        const a = document.getElementById('realAudioEl');
+        if (a) a.pause();
+        window.ClayNative.playNativeAudio(
+          item.rawPath,
+          item.title || 'ClayHub Music',
+          item.artist || 'Offline Library',
+          Math.floor(state.progressSec || 0)
+        );
+        if (window.ClayNative.setNativeAudioMuted) {
+          window.ClayNative.setNativeAudioMuted(!!state.isMuted);
+        }
+        progressInterval = setInterval(() => {
+          if (!state.isPlaying) return;
+          try {
+            const raw = window.ClayNative.getNativeAudioStateJson();
+            const st = JSON.parse(raw || '{}');
+            if (st.durationMs > 0) {
+              item.durationSec = Math.round(st.durationMs / 1000);
+              item.duration = formatTime(item.durationSec);
+            }
+            if (st.positionMs >= 0) {
+              state.progressSec = Math.floor(st.positionMs / 1000);
+            }
+            updatePlayerProgressUI();
+          } catch (e) {}
+        }, 500);
+        return;
+      }
       const realAudio = document.getElementById('realAudioEl');
       if (item.blobUrl && realAudio) {
         if (realAudio.src !== item.blobUrl) {
@@ -1527,7 +1560,7 @@
       document.getElementById('npSeek').addEventListener('input', (e) => {
         state.progressSec = Math.round((Number(e.target.value) / 100) * cur.durationSec);
         const ra = document.getElementById('realAudioEl');
-        if (ra && cur.blobUrl) ra.currentTime = state.progressSec;
+        if (cur.rawPath && window.ClayNative && window.ClayNative.seekNativeAudio) { window.ClayNative.seekNativeAudio(state.progressSec); } else if (ra && cur.blobUrl) { ra.currentTime = state.progressSec; }
         updatePlayerProgressUI();
       });
       sheet.querySelectorAll('[data-np-tab]').forEach(btn => {
@@ -4345,6 +4378,7 @@
                 grad: GRADIENTS_POOL[idx % GRADIENTS_POOL.length],
                 fav: false,
                 blobUrl: fileUrl,
+                rawPath: t.path || '',
                 chords: [[261.63,329.63,392.00,493.88],[220.00,261.63,329.63,392.00]],
                 bpm: 88
               });
@@ -4477,6 +4511,27 @@
       }
     };
 
+    window.onClayNativeAudioEvent = function (action) {
+      if (action === 'next' || action === 'ended') {
+        playNextTrack();
+      } else if (action === 'prev') {
+        playPrevTrack();
+      } else if (action === 'toggle') {
+        if (window.ClayNative && window.ClayNative.getNativeAudioStateJson) {
+          try {
+            const st = JSON.parse(window.ClayNative.getNativeAudioStateJson() || '{}');
+            state.isPlaying = !!st.playing;
+          } catch (e) {
+            state.isPlaying = !state.isPlaying;
+          }
+        } else {
+          state.isPlaying = !state.isPlaying;
+        }
+        updateMiniPlayer();
+        renderView();
+      }
+    };
+
     window.onClayNativeReady = function () {
       syncNativeAndroidData(true);
     };
@@ -4527,7 +4582,7 @@
     document.getElementById('playerSeek').addEventListener('input', (e) => {
       const cur = getCurrentMedia();
       state.progressSec = Math.round((Number(e.target.value) / 100) * cur.durationSec);
-      const ra = document.getElementById('realAudioEl'); if (ra && cur.blobUrl) ra.currentTime = state.progressSec;
+      const ra = document.getElementById('realAudioEl'); if (cur.rawPath && window.ClayNative && window.ClayNative.seekNativeAudio) { window.ClayNative.seekNativeAudio(state.progressSec); } else if (ra && cur.blobUrl) { ra.currentTime = state.progressSec; }
       updatePlayerProgressUI();
     });
 
