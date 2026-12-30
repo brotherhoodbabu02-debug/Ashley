@@ -48,6 +48,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -452,12 +455,92 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
             }
         }
 
+        private String posterCacheKey(String title) {
+            if (title == null) return "movie";
+            String s = title.toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
+            if (s.length() > 48) s = s.substring(0, 48);
+            return s.isEmpty() ? "movie" : s;
+        }
+
+        private File getPosterCacheFile(String key) {
+            File dir = new File(ctx.getFilesDir(), "posters");
+            if (!dir.exists()) dir.mkdirs();
+            return new File(dir, posterCacheKey(key) + ".jpg");
+        }
+
+        private String readCachedPosterDataUri(String key) {
+            try {
+                File f = getPosterCacheFile(key);
+                if (!f.exists() || f.length() < 500) return "";
+                FileInputStream fis = new FileInputStream(f);
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = fis.read(buf)) != -1) baos.write(buf, 0, n);
+                fis.close();
+                return "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+            } catch (Exception ignored) {
+                return "";
+            }
+        }
+
+        private String downloadAndCachePoster(String imgUrl, String cacheKey) {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(imgUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(7000);
+                conn.setReadTimeout(7000);
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android 14; Mobile)");
+                if (conn.getResponseCode() != 200) return imgUrl;
+                InputStream is = conn.getInputStream();
+                Bitmap bmp = BitmapFactory.decodeStream(is);
+                is.close();
+                if (bmp == null) return imgUrl;
+                int w = bmp.getWidth();
+                int h = bmp.getHeight();
+                float scale = Math.min(1.0f, Math.min(400.0f / w, 600.0f / h));
+                Bitmap outBmp = bmp;
+                if (scale < 1.0f) {
+                    outBmp = Bitmap.createScaledBitmap(bmp, Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), true);
+                }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                outBmp.compress(Bitmap.CompressFormat.JPEG, 78, baos);
+                if (outBmp != bmp) outBmp.recycle();
+                bmp.recycle();
+                byte[] jpegBytes = baos.toByteArray();
+                File f = getPosterCacheFile(cacheKey);
+                FileOutputStream fos = new FileOutputStream(f);
+                fos.write(jpegBytes);
+                fos.close();
+                return "data:image/jpeg;base64," + Base64.encodeToString(jpegBytes, Base64.NO_WRAP);
+            } catch (Exception ignored) {
+                return imgUrl;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+
+        @JavascriptInterface
+        public String getCachedPosterDataUri(String key) {
+            return readCachedPosterDataUri(key);
+        }
+
         @JavascriptInterface
         public String fetchMoviePosterJson(String query) {
             JSONObject out = new JSONObject();
             if (query == null || query.trim().isEmpty()) return out.toString();
             try {
                 String q = query.trim();
+                // 1. Return permanent offline cached poster immediately if already saved on phone!
+                String cached = readCachedPosterDataUri(q);
+                if (!cached.isEmpty()) {
+                    out.put("poster", cached);
+                    out.put("title", q);
+                    out.put("cached", true);
+                    return out.toString();
+                }
+
                 String enc = URLEncoder.encode(q, "UTF-8").replace("+", "%20");
                 char first = Character.toLowerCase(q.charAt(0));
                 if (first < 'a' || first > 'z') first = 'x';
@@ -474,13 +557,14 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                             if (img != null) {
                                 String imgUrl = img.optString("imageUrl", "");
                                 if (!imgUrl.isEmpty()) {
-                                    // Request crisp 500px vertical poster from IMDb CDN
                                     if (imgUrl.contains("._V1_.")) {
                                         imgUrl = imgUrl.replace("._V1_.", "._V1_UX500.");
                                     }
-                                    out.put("poster", imgUrl);
+                                    String localDataUri = downloadAndCachePoster(imgUrl, q);
+                                    out.put("poster", localDataUri);
                                     out.put("title", item.optString("l", q));
                                     out.put("year", item.optInt("y", 2026));
+                                    out.put("cached", true);
                                     return out.toString();
                                 }
                             }
@@ -498,12 +582,14 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                         if (hit != null) {
                             String art = hit.optString("artworkUrl100", "");
                             if (!art.isEmpty()) {
-                                out.put("poster", art.replace("100x100bb", "600x900bb"));
+                                String localDataUri = downloadAndCachePoster(art.replace("100x100bb", "600x900bb"), q);
+                                out.put("poster", localDataUri);
                                 out.put("title", hit.optString("trackName", q));
                                 String rel = hit.optString("releaseDate", "");
                                 if (rel.length() >= 4) {
                                     try { out.put("year", Integer.parseInt(rel.substring(0, 4))); } catch (Exception ignored) {}
                                 }
+                                out.put("cached", true);
                                 return out.toString();
                             }
                         }
