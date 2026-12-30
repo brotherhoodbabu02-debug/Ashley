@@ -1,4 +1,4 @@
-name: Build ClayHub Android APK
+name: Build ClayHub Real Android APK
 
 on:
   push:
@@ -37,6 +37,11 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Install Real Native Android Bridge (MainActivity.java)
+        run: |
+          mkdir -p android/app/src/main/java/com/clayhub/app
+          cp native/MainActivity.java android/app/src/main/java/com/clayhub/app/MainActivity.java
+
       - name: Add Media, Usage & Health permissions to AndroidManifest.xml
         run: |
           python3 - << 'PY'
@@ -50,13 +55,14 @@ jobs:
               'android.permission.READ_MEDIA_VIDEO',
               'android.permission.READ_EXTERNAL_STORAGE',
               'android.permission.ACTIVITY_RECOGNITION',
-              'android.permission.PACKAGE_USAGE_STATS'
+              'android.permission.PACKAGE_USAGE_STATS',
+              'android.permission.QUERY_ALL_PACKAGES'
           ]
 
           inject = ''
           for p in perms:
               if p not in xml:
-                  if p == 'android.permission.PACKAGE_USAGE_STATS':
+                  if p in ('android.permission.PACKAGE_USAGE_STATS', 'android.permission.QUERY_ALL_PACKAGES'):
                       inject += f'    <uses-permission android:name="{p}" tools:ignore="ProtectedPermissions" />\n'
                   else:
                       inject += f'    <uses-permission android:name="{p}" />\n'
@@ -67,7 +73,7 @@ jobs:
           xml = xml.replace('<application', inject + '\n    <application', 1)
           with open(manifest_path, 'w', encoding='utf-8') as f:
               f.write(xml)
-          print("Updated AndroidManifest.xml with ClayHub permissions.")
+          print("Updated AndroidManifest.xml with Real Native permissions.")
           PY
 
       - name: Build Debug APK
@@ -84,7 +90,7 @@ jobs:
         with:
           tag_name: latest
           name: ClayHub Latest APK
-          body: "Latest ClayHub Android Debug APK (auto-built via GitHub Actions)."
+          body: "ClayHub Real Android APK with Live Screen Time, Offline Music/Video Auto-Scan, Steps & Battery."
           files: ClayHub-debug.apk
           make_latest: true
 
