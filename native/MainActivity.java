@@ -6,6 +6,7 @@ import android.app.usage.UsageEvents;
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -39,6 +40,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -258,7 +260,8 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                         label = pm.getApplicationLabel(ai).toString();
                     } catch (Exception ignored) {}
 
-                    int mins = (int) Math.max(1, pkgTimeMs.get(pkg) / 60000L);
+                    long msVal = pkgTimeMs.get(pkg);
+                    int mins = (int) Math.max(1, msVal / 60000L);
                     JSONObject obj = new JSONObject();
                     obj.put("pkg", pkg);
                     obj.put("name", label);
@@ -333,6 +336,38 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 }
             } catch (Exception ignored) {}
             return arr.toString();
+        }
+
+        @JavascriptInterface
+        public void openVideoExternal(String filePath) {
+            if (filePath == null || filePath.isEmpty()) return;
+            runOnUiThread(() -> {
+                try {
+                    ContentResolver cr = ctx.getContentResolver();
+                    Uri videoUri = null;
+                    String[] proj = { MediaStore.Video.Media._ID };
+                    Cursor c = cr.query(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        proj,
+                        MediaStore.Video.Media.DATA + "=?",
+                        new String[]{ filePath },
+                        null
+                    );
+                    if (c != null) {
+                        if (c.moveToFirst()) {
+                            long id = c.getLong(0);
+                            videoUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
+                        }
+                        c.close();
+                    }
+                    if (videoUri != null) {
+                        Intent intent = new Intent(Intent.ACTION_VIEW);
+                        intent.setDataAndType(videoUri, "video/*");
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(Intent.createChooser(intent, "Play video with"));
+                    }
+                } catch (Exception ignored) {}
+            });
         }
 
         @JavascriptInterface
