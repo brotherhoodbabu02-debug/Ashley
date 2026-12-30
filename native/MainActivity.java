@@ -13,10 +13,14 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.media.MediaMetadataRetriever;
+import android.media.ThumbnailUtils;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -24,6 +28,8 @@ import android.os.Bundle;
 import android.os.Process;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.util.Base64;
+import android.util.Size;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
@@ -35,12 +41,12 @@ import com.getcapacitor.BridgeActivity;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -140,6 +146,74 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
 
         ClayNativeBridge(Context ctx) {
             this.ctx = ctx;
+        }
+
+        private String bitmapToDataUri(Bitmap bmp, int maxW, int maxH, int quality) {
+            if (bmp == null) return "";
+            try {
+                int w = bmp.getWidth();
+                int h = bmp.getHeight();
+                if (w <= 0 || h <= 0) return "";
+                float scale = Math.min(1.0f, Math.min((float) maxW / w, (float) maxH / h));
+                Bitmap outBmp = bmp;
+                if (scale < 1.0f) {
+                    int nw = Math.max(1, Math.round(w * scale));
+                    int nh = Math.max(1, Math.round(h * scale));
+                    outBmp = Bitmap.createScaledBitmap(bmp, nw, nh, true);
+                }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                outBmp.compress(Bitmap.CompressFormat.JPEG, quality, baos);
+                if (outBmp != bmp) outBmp.recycle();
+                bmp.recycle();
+                return "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        private String extractAudioArtBase64(String dataPath) {
+            if (dataPath == null || dataPath.isEmpty()) return "";
+            MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+            try {
+                mmr.setDataSource(dataPath);
+                byte[] pic = mmr.getEmbeddedPicture();
+                if (pic != null && pic.length > 0) {
+                    BitmapFactory.Options opts = new BitmapFactory.Options();
+                    opts.inJustDecodeBounds = true;
+                    BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
+                    int sample = 1;
+                    while (opts.outWidth / sample > 360 || opts.outHeight / sample > 360) {
+                        sample *= 2;
+                    }
+                    opts.inJustDecodeBounds = false;
+                    opts.inSampleSize = sample;
+                    Bitmap bmp = BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
+                    return bitmapToDataUri(bmp, 180, 180, 62);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                try { mmr.release(); } catch (Exception ignored) {}
+            }
+            return "";
+        }
+
+        private String extractVideoThumbBase64(ContentResolver cr, long mediaId, String dataPath) {
+            try {
+                Bitmap thumb = null;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mediaId > 0) {
+                    Uri itemUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, mediaId);
+                    try {
+                        thumb = cr.loadThumbnail(itemUri, new Size(240, 320), null);
+                    } catch (Exception ignored) {}
+                }
+                if (thumb == null && dataPath != null) {
+                    thumb = ThumbnailUtils.createVideoThumbnail(dataPath, MediaStore.Images.Thumbnails.MINI_KIND);
+                }
+                if (thumb != null) {
+                    return bitmapToDataUri(thumb, 220, 300, 62);
+                }
+            } catch (Exception ignored) {}
+            return "";
         }
 
         @JavascriptInterface
@@ -295,6 +369,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         @JavascriptInterface
         public String getOfflineMusicJson() {
             JSONArray arr = new JSONArray();
+            Map<String, String> albumArtCache = new HashMap<>();
             try {
                 ContentResolver cr = ctx.getContentResolver();
                 Uri uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
@@ -320,15 +395,26 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                         if (dataPath == null) continue;
                         File f = new File(dataPath);
                         String folder = (f.getParentFile() != null) ? f.getParentFile().getName() : "Music";
+                        String albName = (album != null && !album.equals("<unknown>")) ? album : folder;
+
+                        String artKey = albName.equalsIgnoreCase("Download") ? dataPath : albName;
+                        String artB64;
+                        if (albumArtCache.containsKey(artKey)) {
+                            artB64 = albumArtCache.get(artKey);
+                        } else {
+                            artB64 = extractAudioArtBase64(dataPath);
+                            albumArtCache.put(artKey, artB64);
+                        }
 
                         JSONObject obj = new JSONObject();
                         obj.put("title", title != null ? title : f.getName());
                         obj.put("artist", (artist != null && !artist.equals("<unknown>")) ? artist : "Unknown Artist");
-                        obj.put("album", (album != null && !album.equals("<unknown>")) ? album : folder);
+                        obj.put("album", albName);
                         obj.put("durationMs", dur);
                         obj.put("sizeMb", String.format(Locale.US, "%.1f", size / (1024.0 * 1024.0)));
                         obj.put("folder", folder);
                         obj.put("path", dataPath);
+                        obj.put("artBase64", artB64);
                         arr.put(obj);
                         limit++;
                     }
@@ -377,6 +463,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 ContentResolver cr = ctx.getContentResolver();
                 Uri uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
                 String[] proj = {
+                    MediaStore.Video.Media._ID,
                     MediaStore.Video.Media.DISPLAY_NAME,
                     MediaStore.Video.Media.DURATION,
                     MediaStore.Video.Media.SIZE,
@@ -386,13 +473,15 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 if (c != null) {
                     int limit = 0;
                     while (c.moveToNext() && limit < 40) {
-                        String name = c.getString(0);
-                        long dur = c.getLong(1);
-                        long size = c.getLong(2);
-                        String dataPath = c.getString(3);
+                        long mediaId = c.getLong(0);
+                        String name = c.getString(1);
+                        long dur = c.getLong(2);
+                        long size = c.getLong(3);
+                        String dataPath = c.getString(4);
                         if (dataPath == null) continue;
                         File f = new File(dataPath);
                         String folder = (f.getParentFile() != null) ? f.getParentFile().getName() : "Movies";
+                        String thumbB64 = extractVideoThumbBase64(cr, mediaId, dataPath);
 
                         JSONObject obj = new JSONObject();
                         obj.put("title", name != null ? name : f.getName());
@@ -400,6 +489,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                         obj.put("sizeMb", String.format(Locale.US, "%.1f", size / (1024.0 * 1024.0)));
                         obj.put("folder", folder);
                         obj.put("path", dataPath);
+                        obj.put("thumbBase64", thumbB64);
                         arr.put(obj);
                         limit++;
                     }
