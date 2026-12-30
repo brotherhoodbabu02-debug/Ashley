@@ -2347,15 +2347,18 @@
           `;
         } else {
           bodyHtml = `
-            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4 -mx-1 sm:mx-0">
               ${albums.map(alb => `
-                <button type="button" data-open-album="${alb.name}" class="clay-card clay-card-hover p-3 text-left cursor-pointer group">
-                  <div class="relative aspect-square w-full rounded-[20px] flex items-center justify-center text-5xl shadow-inner mb-2.5 overflow-hidden" style="background:${alb.grad};">
+                <button type="button" data-open-album="${alb.name}" class="clay-card clay-card-hover p-0 overflow-hidden text-left cursor-pointer group rounded-[20px]">
+                  <div class="relative aspect-square w-full flex items-center justify-center text-5xl overflow-hidden" style="background:${alb.grad};">
                     ${alb.artUrl ? `<img src="${alb.artUrl}" alt="${alb.name}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />` : `<span class="group-hover:scale-110 transition-transform duration-300">${alb.emoji}</span>`}
-                    <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-black/45 backdrop-blur-sm text-[9px] font-black text-white">${alb.tracks.length} tracks</span>
+                    <span class="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/50 backdrop-blur-sm text-[9px] font-black text-white">${alb.tracks.length} ${alb.tracks.length === 1 ? 'track' : 'tracks'}</span>
+                    <span class="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-white/95 text-[#333] shadow-lg flex items-center justify-center text-sm font-black pl-0.5 group-hover:scale-110 transition-transform">▶</span>
                   </div>
-                  <div class="font-black text-sm truncate">${alb.name}</div>
-                  <div class="text-xs text-muted font-semibold truncate mt-0.5">${alb.artist} • ${alb.format}</div>
+                  <div class="px-2.5 py-2.5">
+                    <div class="font-black text-[13px] sm:text-sm truncate leading-snug">${alb.name}</div>
+                    <div class="text-[11px] text-muted font-semibold truncate mt-0.5">${alb.artist}</div>
+                  </div>
                 </button>
               `).join('')}
             </div>
