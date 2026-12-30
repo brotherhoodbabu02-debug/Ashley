@@ -1193,8 +1193,8 @@
           <!-- Center Stage: Square Spotify Cover / Lyrics / EQ / Queue -->
           <div class="my-5 flex-1 flex flex-col items-center justify-center">
             ${state.nowPlayingSubTab === 'player' ? `
-              <div class="relative w-full max-w-[300px] aspect-square rounded-xl shadow-[0_24px_60px_rgba(0,0,0,0.65)] flex flex-col items-center justify-center transition-transform duration-300 ${state.isPlaying ? 'scale-100' : 'scale-95 opacity-90'}" style="background:${cur.grad};">
-                <div class="text-8xl drop-shadow-2xl select-none">${cur.emoji}</div>
+              <div class="relative w-full max-w-[300px] aspect-square rounded-xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.65)] flex flex-col items-center justify-center transition-transform duration-300 ${state.isPlaying ? 'scale-100' : 'scale-95 opacity-90'}" style="background:${cur.grad};">
+                ${cur.artUrl ? `<img src="${cur.artUrl}" alt="${cur.title}" class="w-full h-full object-cover" />` : `<div class="text-8xl drop-shadow-2xl select-none">${cur.emoji}</div>`}
                 <span class="absolute bottom-3 left-3 px-2.5 py-1 rounded bg-black/45 backdrop-blur-sm text-[10px] font-black tracking-wider uppercase text-white/95">
                   ${cur.format || 'LOSSLESS'} • ${state.eqPreset}
                 </span>
@@ -1344,7 +1344,12 @@
       const cur = getCurrentMedia();
       const art = document.getElementById('playerArt');
       art.style.background = cur.grad;
-      art.textContent = cur.emoji;
+      art.classList.add('overflow-hidden');
+      if (cur.artUrl) {
+        art.innerHTML = `<img src="${cur.artUrl}" alt="" class="w-full h-full object-cover rounded-xl" />`;
+      } else {
+        art.textContent = cur.emoji;
+      }
       art.classList.toggle('playing-pulse', state.isPlaying);
       document.getElementById('playerTitle').textContent = cur.title;
       document.getElementById('playerArtist').textContent = `${cur.artist || cur.host} • ${cur.duration}`;
@@ -1696,15 +1701,19 @@
 
     // Clean messy Chrome/Telegram movie filenames like "Kalki.2898.AD.2024.Telugu.1080p.WEB-DL.mkv"
     function cleanMovieFilename(filename) {
-      let name = filename.replace(/\.[^/.]+$/, '');
+      let name = String(filename || '').replace(/\.[^/.]+$/, '');
       const yearMatch = name.match(/(19\d{2}|20\d{2})/);
       const year = yearMatch ? Number(yearMatch[1]) : 2026;
       name = name
+        .replace(/^(\[[^\]]*\]|\([^)]*\)|www[.\s_-]*[a-z0-9_-]+[.\s_-]*(com|net|org|in|co|to|cc|tv|me|xyz|company|pro|vip|info|club|live|site|online|fun|mov|pw|ws|bz|vc|cx|is|la|st|sh|app|dev|io)?[\s._-]*)+/i, '')
+        .replace(/\b(5movierulz|movierulz|1tamilmv|tamilmv|tamilrockers|tamilblasters|ibomma|bappam|filmyzilla|vegamovies|hdhub4u|katmoviehd|mkvcinemas|bollyflix|pagalworld|masstamilan|naasongs|sensongs)\b[\s._-]*(com|net|org|company|vip|pro|in|to|tv|cc)?/ig, '')
         .replace(/[._-]+/g, ' ')
-        .replace(/\b(480p|720p|1080p|2160p|4k|hdrip|web-dl|webdl|bluray|brrip|x264|x265|hevc|10bit|aac|ddp5|atmos|telugu|hindi|tamil|english|dual|audio|esub|hq|cam|dvdrip)\b.*/i, '')
-        .replace(/(19\d{2}|20\d{2}).*/, '')
+        .replace(/\b(480p|720p|1080p|2160p|4k|hdrip|web-dl|webdl|bluray|brrip|x264|x265|hevc|10bit|aac|ddp5|atmos|telugu|hindi|tamil|english|dual|audio|esub|hq|cam|dvdrip|truehd|hdts|predvd)\b.*/i, '')
+        .replace(/[\(\[\{]?\s*(19\d{2}|20\d{2}).*/, '')
+        .replace(/[\(\[\{]+$/, '')
+        .replace(/\s{2,}/g, ' ')
         .trim();
-      return { title: name || filename.replace(/\.[^/.]+$/, ''), year };
+      return { title: name || String(filename || 'Video').replace(/\.[^/.]+$/, ''), year };
     }
 
     // Extract a real frame thumbnail directly from an offline local video file
@@ -2132,7 +2141,9 @@
       TRACKS.forEach(t => {
         const alb = t.album || 'Single Tracks';
         if (!map.has(alb)) {
-          map.set(alb, { name: alb, artist: t.artist.split('•')[0].trim(), grad: t.grad, emoji: t.emoji, format: t.format || 'MP3', tracks: [] });
+          map.set(alb, { name: alb, artist: t.artist.split('•')[0].trim(), grad: t.grad, emoji: t.emoji, artUrl: t.artUrl || '', format: t.format || 'MP3', tracks: [] });
+        } else if (!map.get(alb).artUrl && t.artUrl) {
+          map.get(alb).artUrl = t.artUrl;
         }
         map.get(alb).tracks.push(t);
       });
@@ -2144,7 +2155,9 @@
       TRACKS.forEach(t => {
         const art = t.artist.split('•')[0].trim();
         if (!map.has(art)) {
-          map.set(art, { name: art, grad: t.grad, emoji: t.emoji, tracks: [] });
+          map.set(art, { name: art, grad: t.grad, emoji: t.emoji, artUrl: t.artUrl || '', tracks: [] });
+        } else if (!map.get(art).artUrl && t.artUrl) {
+          map.get(art).artUrl = t.artUrl;
         }
         map.get(art).tracks.push(t);
       });
@@ -2168,8 +2181,8 @@
       const playing = isCur && state.isPlaying;
       return `
         <div class="flex items-center gap-3 p-2.5 rounded-2xl transition-colors ${isCur ? 'clay-peach' : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.05]'}">
-          <button type="button" data-play="${t.id}" class="w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center text-lg shadow-sm cursor-pointer" style="background:${t.grad};">
-            ${t.emoji}
+          <button type="button" data-play="${t.id}" class="w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center text-lg shadow-sm cursor-pointer overflow-hidden" style="background:${t.grad};">
+            ${t.artUrl ? `<img src="${t.artUrl}" alt="" class="w-full h-full object-cover" />` : t.emoji}
           </button>
           <button type="button" data-play="${t.id}" class="min-w-0 flex-1 text-left cursor-pointer">
             <div class="flex items-center gap-1.5">
@@ -2338,8 +2351,8 @@
               ${albums.map(alb => `
                 <button type="button" data-open-album="${alb.name}" class="clay-card clay-card-hover p-3 text-left cursor-pointer group">
                   <div class="relative aspect-square w-full rounded-[20px] flex items-center justify-center text-5xl shadow-inner mb-2.5 overflow-hidden" style="background:${alb.grad};">
-                    <span class="group-hover:scale-110 transition-transform duration-300">${alb.emoji}</span>
-                    <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-black/35 backdrop-blur-sm text-[9px] font-black text-white">${alb.tracks.length} tracks</span>
+                    ${alb.artUrl ? `<img src="${alb.artUrl}" alt="${alb.name}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />` : `<span class="group-hover:scale-110 transition-transform duration-300">${alb.emoji}</span>`}
+                    <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-black/45 backdrop-blur-sm text-[9px] font-black text-white">${alb.tracks.length} tracks</span>
                   </div>
                   <div class="font-black text-sm truncate">${alb.name}</div>
                   <div class="text-xs text-muted font-semibold truncate mt-0.5">${alb.artist} • ${alb.format}</div>
@@ -2365,7 +2378,7 @@
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
               ${artists.map(art => `
                 <button type="button" data-open-artist="${art.name}" class="clay-card clay-card-hover p-4 flex flex-col items-center text-center cursor-pointer group">
-                  <div class="w-20 h-20 rounded-full flex items-center justify-center text-3xl shadow-md mb-2.5 group-hover:scale-105 transition-transform" style="background:${art.grad};">${art.emoji}</div>
+                  <div class="w-20 h-20 rounded-full flex items-center justify-center text-3xl shadow-md mb-2.5 overflow-hidden group-hover:scale-105 transition-transform" style="background:${art.grad};">${art.artUrl ? `<img src="${art.artUrl}" alt="${art.name}" class="w-full h-full object-cover" />` : art.emoji}</div>
                   <div class="font-black text-sm truncate w-full">${art.name}</div>
                   <div class="text-xs text-muted font-bold mt-0.5">${art.tracks.length} song${art.tracks.length > 1 ? 's' : ''}</div>
                 </button>
@@ -3966,6 +3979,7 @@
                 duration: formatSecToClock(durSec),
                 durationSec: durSec,
                 emoji: '🎵',
+                artUrl: t.artBase64 || '',
                 grad: GRADIENTS_POOL[idx % GRADIENTS_POOL.length],
                 fav: false,
                 blobUrl: fileUrl,
