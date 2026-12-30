@@ -40,7 +40,7 @@ jobs:
       - name: Install Real Native Android Bridge (MainActivity.java)
         run: |
           mkdir -p android/app/src/main/java/com/clayhub/app
-          cp native/MainActivity.java android/app/src/main/java/com/clayhub/app/MainActivity.java
+          cp native/*.java android/app/src/main/java/com/clayhub/app/
 
       - name: Add Media, Usage & Health permissions to AndroidManifest.xml
         run: |
@@ -56,7 +56,11 @@ jobs:
               'android.permission.READ_EXTERNAL_STORAGE',
               'android.permission.ACTIVITY_RECOGNITION',
               'android.permission.PACKAGE_USAGE_STATS',
-              'android.permission.QUERY_ALL_PACKAGES'
+              'android.permission.QUERY_ALL_PACKAGES',
+              'android.permission.FOREGROUND_SERVICE',
+              'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+              'android.permission.WAKE_LOCK',
+              'android.permission.POST_NOTIFICATIONS'
           ]
 
           inject = ''
@@ -71,6 +75,9 @@ jobs:
               xml = xml.replace('<manifest ', '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
 
           xml = xml.replace('<application', inject + '\n    <application', 1)
+          svc = '        <service android:name=".MusicService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n    </application>'
+          if 'MusicService' not in xml:
+              xml = xml.replace('</application>', svc, 1)
           with open(manifest_path, 'w', encoding='utf-8') as f:
               f.write(xml)
           print("Updated AndroidManifest.xml with Real Native permissions.")
