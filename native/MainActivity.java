@@ -80,6 +80,14 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         requestRuntimePermissions();
         initStepSensor();
 
+        MusicService.listener = action -> runOnUiThread(() -> {
+            if (this.bridge != null && this.bridge.getWebView() != null) {
+                this.bridge.getWebView().evaluateJavascript(
+                    "if(window.onClayNativeAudioEvent){window.onClayNativeAudioEvent('" + action + "');}", null
+                );
+            }
+        });
+
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
@@ -121,6 +129,9 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
             }
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) {
                 needed.add(Manifest.permission.READ_MEDIA_VIDEO);
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.POST_NOTIFICATIONS);
             }
         } else {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -241,6 +252,72 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 }
             } catch (Exception ignored) {}
             return "";
+        }
+
+        @JavascriptInterface
+        public void playNativeAudio(String filePath, String title, String artist, int startSec) {
+            if (filePath == null || filePath.isEmpty()) return;
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(ctx, MusicService.class);
+                    i.setAction(MusicService.ACTION_PLAY);
+                    i.putExtra("path", filePath);
+                    i.putExtra("title", title != null ? title : "ClayHub Music");
+                    i.putExtra("artist", artist != null ? artist : "Offline Library");
+                    i.putExtra("startSec", Math.max(0, startSec));
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        ctx.startForegroundService(i);
+                    } else {
+                        ctx.startService(i);
+                    }
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void pauseNativeAudio() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(ctx, MusicService.class);
+                    i.setAction(MusicService.ACTION_PAUSE);
+                    ctx.startService(i);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void seekNativeAudio(int sec) {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(ctx, MusicService.class);
+                    i.setAction(MusicService.ACTION_SEEK);
+                    i.putExtra("sec", Math.max(0, sec));
+                    ctx.startService(i);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void setNativeAudioMuted(boolean muted) {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(ctx, MusicService.class);
+                    i.setAction(MusicService.ACTION_MUTE);
+                    i.putExtra("muted", muted);
+                    ctx.startService(i);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public String getNativeAudioStateJson() {
+            JSONObject obj = new JSONObject();
+            try {
+                obj.put("playing", MusicService.isCurrentlyPlaying());
+                obj.put("positionMs", MusicService.getCurrentPositionMs());
+                obj.put("durationMs", MusicService.getDurationMs());
+            } catch (Exception ignored) {}
+            return obj.toString();
         }
 
         @JavascriptInterface
