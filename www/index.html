@@ -665,8 +665,11 @@
       });
     }
 
-    function stopAudioEngine() {
+    function stopAudioEngine(pauseNative = true) {
       const ra = document.getElementById('realAudioEl'); if (ra) ra.pause();
+      if (pauseNative && window.ClayNative && window.ClayNative.pauseNativeAudio) {
+        try { window.ClayNative.pauseNativeAudio(); } catch (e) {}
+      }
       if (synthInterval) { clearInterval(synthInterval); synthInterval = null; }
       if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
     }
@@ -680,7 +683,7 @@
     }
 
     function startAudioEngine() {
-      stopAudioEngine();
+      stopAudioEngine(false);
       const item = getCurrentMedia();
       // Use real Android Foreground MusicService so songs keep playing in background & screen-off!
       if (item.rawPath && window.ClayNative && window.ClayNative.playNativeAudio) {
@@ -2559,7 +2562,6 @@
 
       const subTabs = [
         { id: 'overview', label: 'Overview' },
-        { id: 'songs', label: 'Track' },
         { id: 'albums', label: 'Album' },
         { id: 'artists', label: 'Artists' },
         { id: 'folders', label: 'Folders' }
@@ -2606,7 +2608,7 @@
 
       let bodyHtml = '';
 
-      if (state.otoSubTab === 'overview') {
+      if (state.otoSubTab === 'overview' || state.otoSubTab === 'songs') {
         bodyHtml = `
           <!-- FEATURED HERO BANNER CARD (Reference Screen 1 Style) -->
           <div class="space-y-2.5">
@@ -2642,7 +2644,7 @@
                 return `
                   <button type="button" data-play="${t.id}" class="text-left group cursor-pointer focus:outline-none">
                     <div class="relative aspect-square w-full rounded-[18px] flex items-center justify-center text-4xl sm:text-5xl shadow-sm overflow-hidden transition-transform duration-200 group-hover:-translate-y-0.5" style="background:${item.cardBg};">
-                      <span class="group-hover:scale-110 transition-transform duration-300 drop-shadow-sm">${t.emoji}</span>
+                      ${t.artUrl ? `<img src="${t.artUrl}" alt="${t.title}" class="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300" />` : `<span class="group-hover:scale-110 transition-transform duration-300 drop-shadow-sm">${t.emoji}</span>`}
                       ${isCur ? '<span class="absolute bottom-2 right-2 w-6 h-6 rounded-full bg-[#7cc4d0] text-white text-[10px] flex items-center justify-center shadow">⏸</span>' : ''}
                     </div>
                     <div class="font-extrabold text-xs sm:text-[13px] truncate mt-2 leading-tight">${t.title.replace(/ \(.*?\)/, '')}</div>
@@ -2670,6 +2672,17 @@
                   </div>
                 </button>
               `).join('')}
+            </div>
+          </section>
+
+          <!-- ALL TRACKS (MERGED DIRECTLY UNDER OVERVIEW) -->
+          <section id="overviewAllTracks" class="space-y-2 pt-1">
+            <div class="flex items-center justify-between px-0.5">
+              <h3 class="font-extrabold text-[15px] tracking-tight">All Tracks (${TRACKS.length})</h3>
+              <button id="shuffleVibeBtn" type="button" class="clay-pill px-3 py-1 text-xs font-extrabold cursor-pointer">🔀 Shuffle All</button>
+            </div>
+            <div class="space-y-1.5">
+              ${TRACKS.map((t, i) => renderOtoTrackRow(t, i)).join('')}
             </div>
           </section>
         `;
