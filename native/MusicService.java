@@ -32,15 +32,15 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MusicService extends Service {
 
     public static final String ACTION_PLAY = "com.clayhub.app.ACTION_PLAY";
+    public static final String ACTION_PLAY_INDEX = "com.clayhub.app.ACTION_PLAY_INDEX";
     public static final String ACTION_PAUSE = "com.clayhub.app.ACTION_PAUSE";
     public static final String ACTION_RESUME = "com.clayhub.app.ACTION_RESUME";
     public static final String ACTION_TOGGLE = "com.clayhub.app.ACTION_TOGGLE";
@@ -49,7 +49,6 @@ public class MusicService extends Service {
     public static final String ACTION_SEEK = "com.clayhub.app.ACTION_SEEK";
     public static final String ACTION_MUTE = "com.clayhub.app.ACTION_MUTE";
     public static final String ACTION_EQ = "com.clayhub.app.ACTION_EQ";
-    public static final String ACTION_SET_QUEUE = "com.clayhub.app.ACTION_SET_QUEUE";
     public static final String ACTION_STOP = "com.clayhub.app.ACTION_STOP";
 
     private static final String CHANNEL_ID = "clayhub_music_playback";
@@ -60,6 +59,9 @@ public class MusicService extends Service {
     }
 
     public static ControlListener listener = null;
+    public static volatile List<String[]> queue = new ArrayList<>(); // [path, title, artist]
+    public static volatile String repeat = "off"; // "off", "all", "one"
+
     private static MediaPlayer mediaPlayer = null;
     private static volatile boolean prepared = false;
     private static String currentPath = "";
@@ -71,12 +73,7 @@ public class MusicService extends Service {
     private static Equalizer equalizer = null;
     private static BassBoost bassBoost = null;
 
-    // Native background queue fallback when Activity is closed
-    private static String[] queuePaths = new String[0];
-    private static String[] queueTitles = new String[0];
-    private static String[] queueArtists = new String[0];
-    private static int queueIndex = -1;
-
+    private int index = 0;
     private boolean playWhenReady = false;
     private boolean resumeOnGain = false;
     private MediaSession mediaSession = null;
@@ -86,13 +83,19 @@ public class MusicService extends Service {
     private final ExecutorService artExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
+    private void emit(String eventName) {
+        ControlListener l = listener;
+        if (l != null) {
+            l.onControl(eventName);
+        }
+    }
+
     private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent != null && AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
                 if (isCurrentlyPlaying() || playWhenReady) {
                     pausePlayback();
-                    notifyState("paused");
                 }
             }
         }
@@ -103,11 +106,9 @@ public class MusicService extends Service {
             boolean wasPlaying = playWhenReady || isCurrentlyPlaying();
             pausePlayback();
             resumeOnGain = wasPlaying;
-            notifyState("paused");
         } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
             resumeOnGain = false;
             pausePlayback();
-            notifyState("paused");
         } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
             try {
                 if (prepared && mediaPlayer != null && !isMuted) {
@@ -123,17 +124,9 @@ public class MusicService extends Service {
             if (resumeOnGain) {
                 resumeOnGain = false;
                 resumePlayback();
-                notifyState("playing");
             }
         }
     };
-
-    private void notifyState(String eventName) {
-        ControlListener l = listener;
-        if (l != null) {
-            l.onControl(eventName);
-        }
-    }
 
     public static boolean isCurrentlyPlaying() {
         try {
@@ -211,19 +204,41 @@ public class MusicService extends Service {
         } catch (Exception ignored) {}
     }
 
-    private void handleSkip(int delta) {
-        if (listener != null) {
-            listener.onControl(delta > 0 ? "next" : "prev");
-            return;
-        }
-        // Fallback: Activity is closed/backgrounded, advance native queue directly
-        if (queuePaths != null && queuePaths.length > 0) {
-            int nextIdx = (queueIndex + delta) % queuePaths.length;
-            if (nextIdx < 0) nextIdx += queuePaths.length;
-            queueIndex = nextIdx;
-            currentTitle = queueTitles[queueIndex];
-            currentArtist = queueArtists[queueIndex];
-            playFile(queuePaths[queueIndex], 0);
+    private void playAt(int i) {
+        List<String[]> q = queue;
+        int n = q == null ? 0 : q.size();
+        if (n == 0) return;
+        index = ((i % n) + n) % n;
+        String[] t = q.get(index);
+        if (t == null || t.length < 3 || t[0] == null || t[0].isEmpty()) return;
+        currentTitle = (t[1] != null && !t[1].isEmpty()) ? t[1] : "ClayHub Music";
+        currentArtist = (t[2] != null && !t[2].isEmpty()) ? t[2] : "Offline Library";
+        playFile(t[0], 0);
+        emit("track:" + index);
+        emit("playing");
+    }
+
+    private void onEnded() {
+        if ("one".equals(repeat)) {
+            if (prepared && mediaPlayer != null) {
+                playWhenReady = true;
+                requestPlaybackAudioFocus();
+                mediaPlayer.seekTo(0);
+                mediaPlayer.start();
+                updateMediaSessionState();
+                showForegroundNotif();
+                emit("playing");
+            } else if (!currentPath.isEmpty()) {
+                playFile(currentPath, 0);
+                emit("playing");
+            }
+        } else if ("off".equals(repeat) && (queue == null || index >= queue.size() - 1)) {
+            playWhenReady = false;
+            emit("paused");
+            updateMediaSessionState();
+            showForegroundNotif();
+        } else {
+            playAt(index + 1);
         }
     }
 
@@ -238,23 +253,23 @@ public class MusicService extends Service {
                 @Override
                 public void onPlay() {
                     resumePlayback();
-                    notifyState("playing");
                 }
 
                 @Override
                 public void onPause() {
                     pausePlayback();
-                    notifyState("paused");
                 }
 
                 @Override
                 public void onSkipToNext() {
-                    handleSkip(1);
+                    if (queue != null && !queue.isEmpty()) playAt(index + 1);
+                    else emit("next");
                 }
 
                 @Override
                 public void onSkipToPrevious() {
-                    handleSkip(-1);
+                    if (queue != null && !queue.isEmpty()) playAt(index - 1);
+                    else emit("prev");
                 }
 
                 @Override
@@ -271,7 +286,6 @@ public class MusicService extends Service {
                 @Override
                 public void onStop() {
                     pausePlayback();
-                    notifyState("paused");
                 }
             });
             mediaSession.setActive(true);
@@ -283,7 +297,9 @@ public class MusicService extends Service {
         if (intent == null || intent.getAction() == null) return START_NOT_STICKY;
         String action = intent.getAction();
 
-        if (ACTION_PLAY.equals(action)) {
+        if (ACTION_PLAY_INDEX.equals(action)) {
+            playAt(intent.getIntExtra("index", 0));
+        } else if (ACTION_PLAY.equals(action)) {
             String path = intent.getStringExtra("path");
             String title = intent.getStringExtra("title");
             String artist = intent.getStringExtra("artist");
@@ -291,7 +307,7 @@ public class MusicService extends Service {
             if (title != null && !title.isEmpty()) currentTitle = title;
             if (artist != null && !artist.isEmpty()) currentArtist = artist;
             if (path != null && !path.isEmpty()) {
-                syncQueueIndex(path);
+                syncIndexByPath(path);
                 playFile(path, startSec);
             }
         } else if (ACTION_PAUSE.equals(action)) {
@@ -301,15 +317,15 @@ public class MusicService extends Service {
         } else if (ACTION_TOGGLE.equals(action)) {
             if (isCurrentlyPlaying() || playWhenReady) {
                 pausePlayback();
-                notifyState("paused");
             } else {
                 resumePlayback();
-                notifyState("playing");
             }
         } else if (ACTION_NEXT.equals(action)) {
-            handleSkip(1);
+            if (queue != null && !queue.isEmpty()) playAt(index + 1);
+            else emit("next");
         } else if (ACTION_PREV.equals(action)) {
-            handleSkip(-1);
+            if (queue != null && !queue.isEmpty()) playAt(index - 1);
+            else emit("prev");
         } else if (ACTION_SEEK.equals(action)) {
             int sec = intent.getIntExtra("sec", 0);
             try {
@@ -333,10 +349,6 @@ public class MusicService extends Service {
                 currentEqPreset = preset;
                 applyHardwareEq();
             }
-        } else if (ACTION_SET_QUEUE.equals(action)) {
-            String qJson = intent.getStringExtra("queueJson");
-            int idx = intent.getIntExtra("currentIndex", -1);
-            loadNativeQueue(qJson, idx);
         } else if (ACTION_STOP.equals(action)) {
             stopSelfAndPlayer();
         }
@@ -344,32 +356,13 @@ public class MusicService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void loadNativeQueue(String qJson, int idx) {
-        if (qJson == null || qJson.isEmpty()) return;
-        try {
-            JSONArray arr = new JSONArray(qJson);
-            int n = arr.length();
-            String[] paths = new String[n];
-            String[] titles = new String[n];
-            String[] artists = new String[n];
-            for (int i = 0; i < n; i++) {
-                JSONObject o = arr.optJSONObject(i);
-                paths[i] = o != null ? o.optString("path", "") : "";
-                titles[i] = o != null ? o.optString("title", "ClayHub Music") : "ClayHub Music";
-                artists[i] = o != null ? o.optString("artist", "Offline Library") : "Offline Library";
-            }
-            queuePaths = paths;
-            queueTitles = titles;
-            queueArtists = artists;
-            queueIndex = (idx >= 0 && idx < n) ? idx : 0;
-        } catch (Exception ignored) {}
-    }
-
-    private void syncQueueIndex(String path) {
-        if (queuePaths == null || path == null) return;
-        for (int i = 0; i < queuePaths.length; i++) {
-            if (path.equals(queuePaths[i])) {
-                queueIndex = i;
+    private void syncIndexByPath(String path) {
+        List<String[]> q = queue;
+        if (q == null || path == null) return;
+        for (int i = 0; i < q.size(); i++) {
+            String[] row = q.get(i);
+            if (row != null && row.length > 0 && path.equals(row[0])) {
+                index = i;
                 return;
             }
         }
@@ -530,11 +523,7 @@ public class MusicService extends Service {
             });
             mediaPlayer.setOnCompletionListener(mp -> {
                 playWhenReady = false;
-                if (listener != null) {
-                    listener.onControl("ended");
-                } else {
-                    handleSkip(1);
-                }
+                onEnded();
             });
             mediaPlayer.setOnErrorListener((mp, what, extra) -> {
                 playWhenReady = false;
@@ -543,7 +532,7 @@ public class MusicService extends Service {
                 currentPath = "";
                 updateMediaSessionState();
                 showForegroundNotif();
-                notifyState("error");
+                emit("error");
                 return true;
             });
             mediaPlayer.prepareAsync();
@@ -554,7 +543,7 @@ public class MusicService extends Service {
             playWhenReady = false;
             releasePlayer();
             currentPath = "";
-            notifyState("error");
+            emit("error");
         }
     }
 
@@ -567,12 +556,16 @@ public class MusicService extends Service {
             }
             updateMediaSessionState();
             showForegroundNotif();
+            emit("paused");
         } catch (Exception ignored) {}
     }
 
     private void resumePlayback() {
         playWhenReady = true;
-        if (!prepared) return;
+        if (!prepared) {
+            emit("playing");
+            return;
+        }
         try {
             if (mediaPlayer != null && !mediaPlayer.isPlaying()) {
                 requestPlaybackAudioFocus();
@@ -580,6 +573,7 @@ public class MusicService extends Service {
             }
             updateMediaSessionState();
             showForegroundNotif();
+            emit("playing");
         } catch (Exception ignored) {}
     }
 

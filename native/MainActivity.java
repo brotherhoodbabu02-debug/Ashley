@@ -108,6 +108,12 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
     }
 
     @Override
+    public void onDestroy() {
+        MusicService.listener = null;
+        super.onDestroy();
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         if (this.bridge != null && this.bridge.getWebView() != null) {
@@ -310,17 +316,36 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         }
 
         @JavascriptInterface
-        public void setNativeQueueJson(String queueJson, int currentIndex) {
-            if (queueJson == null || queueJson.isEmpty()) return;
+        public void playQueue(String json, int start) {
+            if (json == null || json.isEmpty()) return;
             runOnUiThread(() -> {
                 try {
-                    Intent i = new Intent(ctx, MusicService.class);
-                    i.setAction(MusicService.ACTION_SET_QUEUE);
-                    i.putExtra("queueJson", queueJson);
-                    i.putExtra("currentIndex", currentIndex);
-                    ctx.startService(i);
+                    JSONArray a = new JSONArray(json);
+                    List<String[]> q = new ArrayList<>();
+                    for (int i = 0; i < a.length(); i++) {
+                        JSONObject o = a.getJSONObject(i);
+                        q.add(new String[]{
+                            o.optString("path", ""),
+                            o.optString("title", "ClayHub Music"),
+                            o.optString("artist", "Offline Library")
+                        });
+                    }
+                    MusicService.queue = q;
+                    Intent intent = new Intent(ctx, MusicService.class)
+                        .setAction(MusicService.ACTION_PLAY_INDEX)
+                        .putExtra("index", Math.max(0, start));
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        ctx.startForegroundService(intent);
+                    } else {
+                        ctx.startService(intent);
+                    }
                 } catch (Exception ignored) {}
             });
+        }
+
+        @JavascriptInterface
+        public void setRepeat(String mode) {
+            MusicService.repeat = (mode != null && !mode.isEmpty()) ? mode : "off";
         }
 
         @JavascriptInterface
