@@ -51,6 +51,10 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private FrameLayout hudOverlay;
     private FrameLayout unlockWrap;
     private TextView gestureBadge;
+    private LinearLayout meterBox;
+    private TextView meterTitle;
+    private View meterFill;
+    private TextView meterPct;
     private IconButton playPauseBtn;
     private IconButton muteBtn;
     private TextView speedLabel;
@@ -88,6 +92,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private final Runnable hideHudTask = () -> setHudVisible(false);
     private final Runnable hideBadgeTask = () -> {
         if (gestureBadge != null) gestureBadge.setVisibility(View.GONE);
+        if (meterBox != null) meterBox.setVisibility(View.GONE);
     };
     private final Runnable tickTask = new Runnable() {
         @Override
@@ -174,6 +179,59 @@ public class VideoPlayerActivity extends AppCompatActivity {
         );
         badgeLp.topMargin = dp(86);
         root.addView(gestureBadge, badgeLp);
+
+        // 4b. MX Player / VLC style Vertical Brightness & Volume Meter HUD
+        meterBox = new LinearLayout(this);
+        meterBox.setOrientation(LinearLayout.VERTICAL);
+        meterBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        meterBox.setPadding(dp(14), dp(14), dp(14), dp(14));
+        GradientDrawable mBg = new GradientDrawable();
+        mBg.setCornerRadius(dp(22));
+        mBg.setColor(Color.argb(210, 16, 20, 30));
+        mBg.setStroke(dp(1), Color.argb(75, 255, 255, 255));
+        meterBox.setBackground(mBg);
+        meterBox.setVisibility(View.GONE);
+
+        meterTitle = new TextView(this);
+        meterTitle.setText("VOL");
+        meterTitle.setTextColor(Color.WHITE);
+        meterTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        meterTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        meterBox.addView(meterTitle);
+
+        FrameLayout barTrack = new FrameLayout(this);
+        GradientDrawable trackBg = new GradientDrawable();
+        trackBg.setCornerRadius(dp(6));
+        trackBg.setColor(Color.argb(70, 255, 255, 255));
+        barTrack.setBackground(trackBg);
+        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(dp(10), dp(130));
+        btLp.topMargin = dp(8);
+        btLp.bottomMargin = dp(8);
+        barTrack.setLayoutParams(btLp);
+
+        meterFill = new View(this);
+        GradientDrawable fillBg = new GradientDrawable();
+        fillBg.setCornerRadius(dp(6));
+        fillBg.setColor(Color.parseColor("#F28A63"));
+        meterFill.setBackground(fillBg);
+        barTrack.addView(meterFill, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, dp(65), Gravity.BOTTOM
+        ));
+        meterBox.addView(barTrack);
+
+        meterPct = new TextView(this);
+        meterPct.setText("50%");
+        meterPct.setTextColor(Color.WHITE);
+        meterPct.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        meterPct.setTypeface(Typeface.DEFAULT_BOLD);
+        meterBox.addView(meterPct);
+
+        FrameLayout.LayoutParams mbxLp = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        );
+        root.addView(meterBox, mbxLp);
 
         // 5. Screen Lock Unlock Button Overlay
         unlockWrap = new FrameLayout(this);
@@ -580,13 +638,13 @@ public class VideoPlayerActivity extends AppCompatActivity {
                     WindowManager.LayoutParams lp = getWindow().getAttributes();
                     lp.screenBrightness = newBr;
                     getWindow().setAttributes(lp);
-                    showBadge("Brightness " + Math.round(newBr * 100) + "%");
+                    showMeter("☀️", Math.round(newBr * 100), true);
                 } else if (gestureMode == 2 && audioManager != null) {
                     int deltaVol = Math.round((dy / h) * maxVol);
                     int targetVol = Math.max(0, Math.min(maxVol, startVol + deltaVol));
                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0);
                     int pct = Math.round((targetVol * 100f) / maxVol);
-                    showBadge("Volume " + pct + "%");
+                    showMeter("🔊", pct, false);
                 }
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 gestureMode = 0;
@@ -601,7 +659,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
         int next = Math.max(0, Math.min(maxVol, cur + delta));
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0);
         int pct = Math.round((next * 100f) / maxVol);
-        showBadge("Volume " + pct + "%");
+        showMeter("🔊", pct, false);
         scheduleAutoHideHud();
     }
 
@@ -632,7 +690,27 @@ public class VideoPlayerActivity extends AppCompatActivity {
         }
     }
 
+    private void showMeter(String iconLabel, int percent, boolean isLeft) {
+        if (meterBox == null) return;
+        int clamped = Math.max(0, Math.min(100, percent));
+        if (gestureBadge != null) gestureBadge.setVisibility(View.GONE);
+        meterTitle.setText(iconLabel);
+        meterPct.setText(clamped + "%");
+        FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) meterFill.getLayoutParams();
+        flp.height = Math.max(dp(4), Math.round((dp(130) * clamped) / 100f));
+        meterFill.setLayoutParams(flp);
+        FrameLayout.LayoutParams blp = (FrameLayout.LayoutParams) meterBox.getLayoutParams();
+        blp.gravity = Gravity.CENTER_VERTICAL | (isLeft ? Gravity.START : Gravity.END);
+        blp.leftMargin = isLeft ? dp(28) : 0;
+        blp.rightMargin = isLeft ? 0 : dp(28);
+        meterBox.setLayoutParams(blp);
+        meterBox.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideBadgeTask);
+        handler.postDelayed(hideBadgeTask, 1100);
+    }
+
     private void showBadge(String text) {
+        if (meterBox != null) meterBox.setVisibility(View.GONE);
         if (gestureBadge == null) return;
         gestureBadge.setText(text);
         gestureBadge.setVisibility(View.VISIBLE);
