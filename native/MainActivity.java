@@ -344,6 +344,27 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         }
 
         @JavascriptInterface
+        public void updateQueue(String json, int currentIdx) {
+            if (json == null || json.isEmpty()) return;
+            try {
+                JSONArray a = new JSONArray(json);
+                List<String[]> q = new ArrayList<>();
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject o = a.getJSONObject(i);
+                    q.add(new String[]{
+                        o.optString("path", ""),
+                        o.optString("title", "ClayHub Music"),
+                        o.optString("artist", "Offline Library")
+                    });
+                }
+                MusicService.queue = q;
+                if (currentIdx >= 0 && currentIdx < q.size()) {
+                    MusicService.index = currentIdx;
+                }
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
         public void setRepeat(String mode) {
             MusicService.repeat = (mode != null && !mode.isEmpty()) ? mode : "off";
         }

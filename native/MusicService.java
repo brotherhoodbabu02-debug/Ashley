@@ -73,7 +73,7 @@ public class MusicService extends Service {
     private static Equalizer equalizer = null;
     private static BassBoost bassBoost = null;
 
-    private int index = 0;
+    public static volatile int index = 0;
     private boolean playWhenReady = false;
     private boolean resumeOnGain = false;
     private MediaSession mediaSession = null;
