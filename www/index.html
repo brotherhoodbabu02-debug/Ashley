@@ -826,12 +826,25 @@
       if (item.rawPath && window.ClayNative && window.ClayNative.playNativeAudio) {
         const a = document.getElementById('realAudioEl');
         if (a) a.pause();
-        window.ClayNative.playNativeAudio(
-          item.rawPath,
-          item.title || 'ClayHub Music',
-          item.artist || 'Offline Library',
-          Math.floor(state.progressSec || 0)
-        );
+        if (window.ClayNative.setRepeat) {
+          try { window.ClayNative.setRepeat(state.repeatMode || 'off'); } catch (e) {}
+        }
+        const curIdx = TRACKS.findIndex(t => t.id === item.id);
+        if (window.ClayNative.playQueue && curIdx >= 0 && Math.floor(state.progressSec || 0) <= 1) {
+          try {
+            const q = TRACKS.map(t => ({ path: t.rawPath || '', title: t.title || 'ClayHub Music', artist: t.artist || 'Offline Library' }));
+            window.ClayNative.playQueue(JSON.stringify(q), curIdx);
+          } catch (e) {
+            window.ClayNative.playNativeAudio(item.rawPath, item.title || 'ClayHub Music', item.artist || 'Offline Library', Math.floor(state.progressSec || 0));
+          }
+        } else {
+          window.ClayNative.playNativeAudio(
+            item.rawPath,
+            item.title || 'ClayHub Music',
+            item.artist || 'Offline Library',
+            Math.floor(state.progressSec || 0)
+          );
+        }
         if (window.ClayNative.setNativeAudioMuted) {
           window.ClayNative.setNativeAudioMuted(!!state.isMuted);
         }
@@ -1766,6 +1779,9 @@
       document.getElementById('npRepeatBtn').addEventListener('click', () => {
         const modes = ['off', 'all', 'one'];
         state.repeatMode = modes[(modes.indexOf(state.repeatMode) + 1) % modes.length];
+        if (window.ClayNative && window.ClayNative.setRepeat) {
+          try { window.ClayNative.setRepeat(state.repeatMode); } catch (e) {}
+        }
         showToast(state.repeatMode === 'one' ? '🔂 Repeat One' : state.repeatMode === 'all' ? '🔁 Repeat All' : 'Repeat OFF');
         renderNowPlayingSheet();
       });
@@ -5146,22 +5162,35 @@
     };
 
     window.onClayNativeAudioEvent = function (action) {
-      if (action === 'next' || action === 'ended') {
+      if (typeof action === 'string' && action.startsWith('track:')) {
+        const idx = parseInt(action.slice(6), 10);
+        if (!isNaN(idx) && TRACKS[idx]) {
+          state.currentTrackId = TRACKS[idx].id;
+          state.progressSec = 0;
+          state.isPlaying = true;
+          updateMiniPlayer();
+          if (state.nowPlayingOpen) renderNowPlayingSheet();
+          renderView();
+        }
+      } else if (action === 'next' || action === 'ended') {
         playNextTrack();
       } else if (action === 'prev') {
         playPrevTrack();
       } else if (action === 'playing') {
         state.isPlaying = true;
         updateMiniPlayer();
+        if (state.nowPlayingOpen) renderNowPlayingSheet();
         renderView();
       } else if (action === 'paused') {
         state.isPlaying = false;
         updateMiniPlayer();
+        if (state.nowPlayingOpen) renderNowPlayingSheet();
         renderView();
       } else if (action === 'error') {
         state.isPlaying = false;
         showToast('Could not play this audio file');
         updateMiniPlayer();
+        if (state.nowPlayingOpen) renderNowPlayingSheet();
         renderView();
       } else if (action === 'toggle') {
         if (window.ClayNative && window.ClayNative.getNativeAudioStateJson) {
