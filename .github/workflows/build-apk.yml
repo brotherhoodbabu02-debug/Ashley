@@ -89,7 +89,7 @@ jobs:
               xml = xml.replace('<manifest ', '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
 
           xml = xml.replace('<application', inject + '\n    <application', 1)
-          svc = '        <service android:name=".MusicService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n        <activity android:name=".VideoPlayerActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" android:screenOrientation="sensor" android:theme="@style/Theme.AppCompat.NoActionBar" android:exported="false" />\n    </application>'
+          svc = '        <service android:name=".MusicService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n        <activity android:name=".VideoPlayerActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" android:supportsPictureInPicture="true" android:screenOrientation="sensor" android:theme="@style/Theme.AppCompat.NoActionBar" android:exported="false" />\n    </application>'
           if 'MusicService' not in xml:
               xml = xml.replace('</application>', svc, 1)
           with open(manifest_path, 'w', encoding='utf-8') as f:
