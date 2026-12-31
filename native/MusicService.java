@@ -17,6 +17,8 @@ import android.media.AudioAttributes;
 import android.media.MediaMetadata;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
+import android.media.audiofx.BassBoost;
+import android.media.audiofx.Equalizer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
@@ -33,6 +35,7 @@ public class MusicService extends Service {
     public static final String ACTION_PREV = "com.clayhub.app.ACTION_PREV";
     public static final String ACTION_SEEK = "com.clayhub.app.ACTION_SEEK";
     public static final String ACTION_MUTE = "com.clayhub.app.ACTION_MUTE";
+    public static final String ACTION_EQ = "com.clayhub.app.ACTION_EQ";
     public static final String ACTION_STOP = "com.clayhub.app.ACTION_STOP";
 
     private static final String CHANNEL_ID = "clayhub_music_playback";
@@ -49,6 +52,9 @@ public class MusicService extends Service {
     private static String currentArtist = "Offline Library";
     private static Bitmap currentArtBitmap = null;
     private static boolean isMuted = false;
+    private static String currentEqPreset = "Balanced";
+    private static Equalizer equalizer = null;
+    private static BassBoost bassBoost = null;
     private MediaSession mediaSession = null;
 
     public static boolean isCurrentlyPlaying() {
@@ -183,6 +189,12 @@ public class MusicService extends Service {
                     mediaPlayer.setVolume(vol, vol);
                 }
             } catch (Exception ignored) {}
+        } else if (ACTION_EQ.equals(action)) {
+            String preset = intent.getStringExtra("preset");
+            if (preset != null && !preset.isEmpty()) {
+                currentEqPreset = preset;
+                applyHardwareEq();
+            }
         } else if (ACTION_STOP.equals(action)) {
             stopSelfAndPlayer();
         }
@@ -312,6 +324,7 @@ public class MusicService extends Service {
                 mp.setVolume(vol, vol);
                 if (startSec > 0) mp.seekTo(startSec * 1000);
                 mp.start();
+                applyHardwareEq();
                 updateMediaSessionMetadata();
                 updateMediaSessionState();
                 showForegroundNotif();
@@ -347,7 +360,69 @@ public class MusicService extends Service {
         } catch (Exception ignored) {}
     }
 
+    private void releaseAudioEffects() {
+        try {
+            if (equalizer != null) { equalizer.release(); equalizer = null; }
+        } catch (Exception ignored) { equalizer = null; }
+        try {
+            if (bassBoost != null) { bassBoost.release(); bassBoost = null; }
+        } catch (Exception ignored) { bassBoost = null; }
+    }
+
+    private void applyHardwareEq() {
+        try {
+            if (mediaPlayer == null) return;
+            int sessionId = mediaPlayer.getAudioSessionId();
+            if (sessionId <= 0) return;
+            if (equalizer == null) {
+                equalizer = new Equalizer(0, sessionId);
+                equalizer.setEnabled(true);
+            }
+            if (bassBoost == null) {
+                bassBoost = new BassBoost(0, sessionId);
+                bassBoost.setEnabled(true);
+            }
+            short bands = equalizer.getNumberOfBands();
+            short[] range = equalizer.getBandLevelRange();
+            short minLv = range[0];
+            short maxLv = range[1];
+            String p = currentEqPreset == null ? "balanced" : currentEqPreset.toLowerCase();
+            int[] curve;
+            short bassStr = 0;
+            if (p.contains("bass")) {
+                curve = new int[]{650, 400, 50, 100, 200};
+                bassStr = 750;
+            } else if (p.contains("vocal")) {
+                curve = new int[]{-150, 100, 450, 400, 150};
+                bassStr = 100;
+            } else if (p.contains("pop")) {
+                curve = new int[]{200, 350, 200, 300, 400};
+                bassStr = 350;
+            } else if (p.contains("rock")) {
+                curve = new int[]{450, 250, -100, 300, 500};
+                bassStr = 450;
+            } else if (p.contains("lo-fi") || p.contains("lofi") || p.contains("warm")) {
+                curve = new int[]{350, 250, 100, -150, -300};
+                bassStr = 400;
+            } else {
+                curve = new int[]{0, 0, 0, 0, 0};
+                bassStr = 0;
+            }
+            for (short b = 0; b < bands; b++) {
+                int target = curve[Math.min(b, curve.length - 1)];
+                short clamped = (short) Math.max(minLv, Math.min(maxLv, target));
+                equalizer.setBandLevel(b, clamped);
+            }
+            try {
+                if (bassBoost.getStrengthSupported()) {
+                    bassBoost.setStrength(bassStr);
+                }
+            } catch (Exception ignored) {}
+        } catch (Exception ignored) {}
+    }
+
     private void releasePlayer() {
+        releaseAudioEffects();
         try {
             if (mediaPlayer != null) {
                 if (mediaPlayer.isPlaying()) mediaPlayer.stop();
