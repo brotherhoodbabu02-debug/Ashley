@@ -7,8 +7,18 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Shader;
 import android.media.AudioAttributes;
+import android.media.MediaMetadata;
+import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
@@ -37,7 +47,9 @@ public class MusicService extends Service {
     private static String currentPath = "";
     private static String currentTitle = "ClayHub Music";
     private static String currentArtist = "Offline Library";
+    private static Bitmap currentArtBitmap = null;
     private static boolean isMuted = false;
+    private MediaSession mediaSession = null;
 
     public static boolean isCurrentlyPlaying() {
         try {
@@ -71,6 +83,57 @@ public class MusicService extends Service {
     public void onCreate() {
         super.onCreate();
         createNotificationChannel();
+        initMediaSession();
+    }
+
+    private void initMediaSession() {
+        try {
+            mediaSession = new MediaSession(this, "ClayHubMusicSession");
+            mediaSession.setFlags(
+                MediaSession.FLAG_HANDLES_MEDIA_BUTTONS |
+                MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+            );
+            mediaSession.setCallback(new MediaSession.Callback() {
+                @Override
+                public void onPlay() {
+                    resumePlayback();
+                    if (listener != null) listener.onControl("toggle");
+                }
+
+                @Override
+                public void onPause() {
+                    pausePlayback();
+                    if (listener != null) listener.onControl("toggle");
+                }
+
+                @Override
+                public void onSkipToNext() {
+                    if (listener != null) listener.onControl("next");
+                }
+
+                @Override
+                public void onSkipToPrevious() {
+                    if (listener != null) listener.onControl("prev");
+                }
+
+                @Override
+                public void onSeekTo(long pos) {
+                    try {
+                        if (mediaPlayer != null) {
+                            mediaPlayer.seekTo((int) Math.max(0, pos));
+                            updateMediaSessionState();
+                            showForegroundNotif();
+                        }
+                    } catch (Exception ignored) {}
+                }
+
+                @Override
+                public void onStop() {
+                    pausePlayback();
+                }
+            });
+            mediaSession.setActive(true);
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -106,7 +169,11 @@ public class MusicService extends Service {
         } else if (ACTION_SEEK.equals(action)) {
             int sec = intent.getIntExtra("sec", 0);
             try {
-                if (mediaPlayer != null) mediaPlayer.seekTo(Math.max(0, sec * 1000));
+                if (mediaPlayer != null) {
+                    mediaPlayer.seekTo(Math.max(0, sec * 1000));
+                    updateMediaSessionState();
+                    showForegroundNotif();
+                }
             } catch (Exception ignored) {}
         } else if (ACTION_MUTE.equals(action)) {
             isMuted = intent.getBooleanExtra("muted", false);
@@ -123,16 +190,114 @@ public class MusicService extends Service {
         return START_STICKY;
     }
 
+    private Bitmap extractAlbumArt(String path) {
+        MediaMetadataRetriever mmr = null;
+        try {
+            mmr = new MediaMetadataRetriever();
+            mmr.setDataSource(path);
+            byte[] pic = mmr.getEmbeddedPicture();
+            if (pic != null && pic.length > 0) {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
+                int sample = 1;
+                while (opts.outWidth / sample > 512 || opts.outHeight / sample > 512) {
+                    sample *= 2;
+                }
+                opts.inJustDecodeBounds = false;
+                opts.inSampleSize = sample;
+                Bitmap bmp = BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
+                if (bmp != null) return bmp;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (mmr != null) {
+                try { mmr.release(); } catch (Exception ignored) {}
+            }
+        }
+        return createFallbackArtwork();
+    }
+
+    private Bitmap createFallbackArtwork() {
+        try {
+            int size = 400;
+            Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bmp);
+            Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+            bg.setShader(new LinearGradient(
+                0, 0, size, size,
+                new int[]{0xFF2B4C59, 0xFF629F95, 0xFFF28A63},
+                new float[]{0f, 0.55f, 1f},
+                Shader.TileMode.CLAMP
+            ));
+            c.drawRect(0, 0, size, size, bg);
+
+            Paint circle = new Paint(Paint.ANTI_ALIAS_FLAG);
+            circle.setColor(0x33FFFFFF);
+            c.drawCircle(size / 2f, size / 2f, 115f, circle);
+
+            Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+            text.setColor(0xFFFFFFFF);
+            text.setTextSize(150f);
+            text.setTextAlign(Paint.Align.CENTER);
+            c.drawText("\u266B", size / 2f, size / 2f + 54f, text);
+            return bmp;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void updateMediaSessionMetadata() {
+        if (mediaSession == null) return;
+        try {
+            MediaMetadata.Builder mb = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(0, getDurationMs()));
+            if (currentArtBitmap != null) {
+                mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, currentArtBitmap);
+                mb.putBitmap(MediaMetadata.METADATA_KEY_ART, currentArtBitmap);
+            }
+            mediaSession.setMetadata(mb.build());
+        } catch (Exception ignored) {}
+    }
+
+    private void updateMediaSessionState() {
+        if (mediaSession == null) return;
+        try {
+            boolean playing = isCurrentlyPlaying();
+            long actions = PlaybackState.ACTION_PLAY
+                | PlaybackState.ACTION_PAUSE
+                | PlaybackState.ACTION_PLAY_PAUSE
+                | PlaybackState.ACTION_SKIP_TO_NEXT
+                | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                | PlaybackState.ACTION_SEEK_TO
+                | PlaybackState.ACTION_STOP;
+            PlaybackState ps = new PlaybackState.Builder()
+                .setActions(actions)
+                .setState(
+                    playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                    Math.max(0, getCurrentPositionMs()),
+                    playing ? 1.0f : 0.0f
+                )
+                .build();
+            mediaSession.setPlaybackState(ps);
+        } catch (Exception ignored) {}
+    }
+
     private void playFile(String path, int startSec) {
         try {
             if (mediaPlayer != null && path.equals(currentPath)) {
                 if (startSec > 0) mediaPlayer.seekTo(startSec * 1000);
                 mediaPlayer.start();
+                updateMediaSessionMetadata();
+                updateMediaSessionState();
                 showForegroundNotif();
                 return;
             }
             releasePlayer();
             currentPath = path;
+            currentArtBitmap = extractAlbumArt(path);
             mediaPlayer = new MediaPlayer();
             mediaPlayer.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
             mediaPlayer.setAudioAttributes(
@@ -147,6 +312,8 @@ public class MusicService extends Service {
                 mp.setVolume(vol, vol);
                 if (startSec > 0) mp.seekTo(startSec * 1000);
                 mp.start();
+                updateMediaSessionMetadata();
+                updateMediaSessionState();
                 showForegroundNotif();
             });
             mediaPlayer.setOnCompletionListener(mp -> {
@@ -154,6 +321,8 @@ public class MusicService extends Service {
             });
             mediaPlayer.setOnErrorListener((mp, what, extra) -> true);
             mediaPlayer.prepareAsync();
+            updateMediaSessionMetadata();
+            updateMediaSessionState();
             showForegroundNotif();
         } catch (Exception ignored) {}
     }
@@ -163,6 +332,7 @@ public class MusicService extends Service {
             if (mediaPlayer != null && mediaPlayer.isPlaying()) {
                 mediaPlayer.pause();
             }
+            updateMediaSessionState();
             showForegroundNotif();
         } catch (Exception ignored) {}
     }
@@ -172,6 +342,7 @@ public class MusicService extends Service {
             if (mediaPlayer != null && !mediaPlayer.isPlaying()) {
                 mediaPlayer.start();
             }
+            updateMediaSessionState();
             showForegroundNotif();
         } catch (Exception ignored) {}
     }
@@ -202,8 +373,9 @@ public class MusicService extends Service {
                 "ClayHub Music Playback",
                 NotificationManager.IMPORTANCE_LOW
             );
-            ch.setDescription("Background music controls for ClayHub");
+            ch.setDescription("Spotify-style rich media player controls for ClayHub");
             ch.setShowBadge(false);
+            ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) nm.createNotificationChannel(ch);
         }
@@ -232,10 +404,13 @@ public class MusicService extends Service {
             b.setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle(currentTitle)
                 .setContentText(currentArtist)
+                .setSubText("ClayHub Music")
                 .setContentIntent(contentPi)
                 .setOngoing(playing)
                 .setOnlyAlertOnce(true)
-                .addAction(android.R.drawable.ic_media_previous, "Prev", actionIntent(ACTION_PREV, 1))
+                .setColor(0xFFF28A63)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .addAction(android.R.drawable.ic_media_previous, "Previous", actionIntent(ACTION_PREV, 1))
                 .addAction(
                     playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
                     playing ? "Pause" : "Play",
@@ -243,9 +418,19 @@ public class MusicService extends Service {
                 )
                 .addAction(android.R.drawable.ic_media_next, "Next", actionIntent(ACTION_NEXT, 3));
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                b.setStyle(new Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2));
+            if (currentArtBitmap != null) {
+                b.setLargeIcon(currentArtBitmap);
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                b.setColorized(true);
+            }
+
+            Notification.MediaStyle style = new Notification.MediaStyle()
+                .setShowActionsInCompactView(0, 1, 2);
+            if (mediaSession != null) {
+                style.setMediaSession(mediaSession.getSessionToken());
+            }
+            b.setStyle(style);
 
             Notification notif = b.build();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -257,13 +442,20 @@ public class MusicService extends Service {
     }
 
     @Override
-    public void onDestroy() {
-        releasePlayer();
-        super.onDestroy();
+    public IBinder onBind(Intent intent) {
+        return null;
     }
 
     @Override
-    public IBinder onBind(Intent intent) {
-        return null;
+    public void onDestroy() {
+        releasePlayer();
+        if (mediaSession != null) {
+            try {
+                mediaSession.setActive(false);
+                mediaSession.release();
+            } catch (Exception ignored) {}
+            mediaSession = null;
+        }
+        super.onDestroy();
     }
 }
