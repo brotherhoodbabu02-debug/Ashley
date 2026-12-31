@@ -19,7 +19,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.database.Cursor;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.app.PictureInPictureParams;
 import android.content.res.Configuration;
@@ -37,7 +39,11 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
@@ -102,6 +108,9 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private int maxVol = 15;
 
     private final Runnable hideHudTask = () -> setHudVisible(false);
+    private final Runnable hideUnlockTask = () -> {
+        if (unlockWrap != null) unlockWrap.setVisibility(View.GONE);
+    };
     private final Runnable hideBadgeTask = () -> {
         if (gestureBadge != null) gestureBadge.setVisibility(View.GONE);
         if (meterBox != null) meterBox.setVisibility(View.GONE);
@@ -306,7 +315,25 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 }
             }
         }
-        player = new ExoPlayer.Builder(this).build();
+        if (currentSubtitleUri == null && !videoKey.isEmpty()) {
+            try {
+                String savedSub = getSharedPreferences("clayhub_vid_sub", MODE_PRIVATE).getString(videoKey, "");
+                if (savedSub != null && !savedSub.isEmpty()) {
+                    currentSubtitleUri = Uri.parse(savedSub);
+                }
+            } catch (Exception ignored) {}
+        }
+
+        player = new ExoPlayer.Builder(this)
+            .setAudioAttributes(
+                new AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .build();
         playerView.setPlayer(player);
         player.setMediaItem(buildMediaItem(currentVideoUri, currentSubtitleUri));
         if (subLabel != null && currentSubtitleUri != null) {
@@ -319,6 +346,30 @@ public class VideoPlayerActivity extends AppCompatActivity {
                     playPauseBtn.setIconType(isPlaying ? "pause" : "play");
                 }
                 if (isPlaying) scheduleAutoHideHud();
+            }
+
+            @Override
+            public void onPlayerError(PlaybackException e) {
+                showBadge("Can't play this video");
+            }
+
+            @Override
+            public void onTracksChanged(Tracks t) {
+                if (t.containsType(C.TRACK_TYPE_AUDIO) && !t.isTypeSupported(C.TRACK_TYPE_AUDIO)) {
+                    showBadge("Audio format not supported");
+                }
+            }
+        });
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (isLocked) {
+                    showUnlockTemporarily();
+                    showBadge("Unlock screen first");
+                } else {
+                    finish();
+                }
             }
         });
 
@@ -412,7 +463,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
         lockBtn.setOnClickListener(v -> {
             isLocked = true;
             setHudVisible(false);
-            unlockWrap.setVisibility(View.VISIBLE);
+            showUnlockTemporarily();
             showBadge("Screen Locked");
         });
         topBar.addView(lockBtn);
@@ -451,8 +502,14 @@ public class VideoPlayerActivity extends AppCompatActivity {
         playPauseBtn.setLayoutParams(ppLp);
         playPauseBtn.setOnClickListener(v -> {
             if (player != null) {
-                if (player.isPlaying()) player.pause();
-                else player.play();
+                if (player.getPlaybackState() == Player.STATE_ENDED) {
+                    player.seekTo(0);
+                    player.play();
+                } else if (player.isPlaying()) {
+                    player.pause();
+                } else {
+                    player.play();
+                }
             }
             scheduleAutoHideHud();
         });
@@ -669,7 +726,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
             @Override
             public boolean onSingleTapConfirmed(MotionEvent e) {
                 if (isLocked) {
-                    unlockWrap.setVisibility(View.VISIBLE);
+                    showUnlockTemporarily();
                     return true;
                 }
                 setHudVisible(!hudVisible);
@@ -685,8 +742,14 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 } else if (e.getX() > w * 0.55f) {
                     seekRelative(10000L);
                 } else if (player != null) {
-                    if (player.isPlaying()) player.pause();
-                    else player.play();
+                    if (player.getPlaybackState() == Player.STATE_ENDED) {
+                        player.seekTo(0);
+                        player.play();
+                    } else if (player.isPlaying()) {
+                        player.pause();
+                    } else {
+                        player.play();
+                    }
                 }
                 return true;
             }
@@ -881,11 +944,36 @@ public class VideoPlayerActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
+    private void showUnlockTemporarily() {
+        if (unlockWrap == null) return;
+        unlockWrap.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideUnlockTask);
+        handler.postDelayed(hideUnlockTask, 3000L);
+    }
+
+    private String resolveSubtitleName(Uri uri) {
+        if (uri == null) return "";
+        if ("content".equalsIgnoreCase(uri.getScheme())) {
+            Cursor c = null;
+            try {
+                c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
+                if (c != null && c.moveToFirst()) {
+                    String name = c.getString(0);
+                    if (name != null) return name.toLowerCase(Locale.US);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) try { c.close(); } catch (Exception ignored) {}
+            }
+        }
+        return uri.toString().toLowerCase(Locale.US);
+    }
+
     private MediaItem buildMediaItem(Uri videoUri, Uri subUri) {
         MediaItem.Builder mb = new MediaItem.Builder().setUri(videoUri);
         if (subUri != null) {
-            String pathStr = subUri.toString().toLowerCase(Locale.US);
-            String mime = pathStr.endsWith(".vtt") ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
+            String subName = resolveSubtitleName(subUri);
+            String mime = subName.endsWith(".vtt") ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
             MediaItem.SubtitleConfiguration subCfg = new MediaItem.SubtitleConfiguration.Builder(subUri)
                 .setMimeType(mime)
                 .setLanguage("en")
@@ -917,6 +1005,14 @@ public class VideoPlayerActivity extends AppCompatActivity {
             } catch (Exception ignored) {}
             currentSubtitleUri = picked;
             subtitlesEnabled = true;
+            if (!videoKey.isEmpty()) {
+                try {
+                    getSharedPreferences("clayhub_vid_sub", MODE_PRIVATE)
+                        .edit()
+                        .putString(videoKey, picked.toString())
+                        .apply();
+                } catch (Exception ignored) {}
+            }
             if (player != null && currentVideoUri != null) {
                 long pos = player.getCurrentPosition();
                 boolean playNow = player.isPlaying();
