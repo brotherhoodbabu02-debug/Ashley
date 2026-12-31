@@ -5150,6 +5150,19 @@
         playNextTrack();
       } else if (action === 'prev') {
         playPrevTrack();
+      } else if (action === 'playing') {
+        state.isPlaying = true;
+        updateMiniPlayer();
+        renderView();
+      } else if (action === 'paused') {
+        state.isPlaying = false;
+        updateMiniPlayer();
+        renderView();
+      } else if (action === 'error') {
+        state.isPlaying = false;
+        showToast('Could not play this audio file');
+        updateMiniPlayer();
+        renderView();
       } else if (action === 'toggle') {
         if (window.ClayNative && window.ClayNative.getNativeAudioStateJson) {
           try {
