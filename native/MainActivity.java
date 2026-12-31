@@ -595,13 +595,13 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 if (bmp == null) return imgUrl;
                 int w = bmp.getWidth();
                 int h = bmp.getHeight();
-                float scale = Math.min(1.0f, Math.min(400.0f / w, 600.0f / h));
+                float scale = Math.min(1.0f, Math.min(600.0f / w, 900.0f / h));
                 Bitmap outBmp = bmp;
                 if (scale < 1.0f) {
                     outBmp = Bitmap.createScaledBitmap(bmp, Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), true);
                 }
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                outBmp.compress(Bitmap.CompressFormat.JPEG, 78, baos);
+                outBmp.compress(Bitmap.CompressFormat.JPEG, 90, baos);
                 if (outBmp != bmp) outBmp.recycle();
                 bmp.recycle();
                 byte[] jpegBytes = baos.toByteArray();
@@ -620,6 +620,36 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         @JavascriptInterface
         public String getCachedPosterDataUri(String key) {
             return readCachedPosterDataUri(key);
+        }
+
+        @JavascriptInterface
+        public void playNativeVideoInApp(long mediaId, String filePath, String title) {
+            runOnUiThread(() -> {
+                try {
+                    // Pause background music if playing
+                    Intent pauseMusic = new Intent(ctx, MusicService.class);
+                    pauseMusic.setAction(MusicService.ACTION_PAUSE);
+                    ctx.startService(pauseMusic);
+
+                    Intent intent = new Intent(ctx, VideoPlayerActivity.class);
+                    intent.putExtra("mediaId", mediaId);
+                    intent.putExtra("filePath", filePath != null ? filePath : "");
+                    intent.putExtra("title", title != null ? title : "ClayHub Cinema");
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(intent);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public String fetchMoviePosterJsonForce(String query, boolean forceRefresh) {
+            if (forceRefresh && query != null && !query.trim().isEmpty()) {
+                try {
+                    File f = getPosterCacheFile(query.trim());
+                    if (f.exists()) f.delete();
+                } catch (Exception ignored) {}
+            }
+            return fetchMoviePosterJson(query);
         }
 
         @JavascriptInterface
@@ -646,15 +676,25 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                     JSONObject root = new JSONObject(body);
                     JSONArray list = root.optJSONArray("d");
                     if (list != null) {
+                        JSONObject bestItem = null;
                         for (int i = 0; i < list.length(); i++) {
                             JSONObject item = list.optJSONObject(i);
-                            if (item == null) continue;
+                            if (item == null || item.optJSONObject("i") == null) continue;
+                            String qid = item.optString("qid", "");
+                            if ("movie".equalsIgnoreCase(qid) || "tvMovie".equalsIgnoreCase(qid)) {
+                                bestItem = item;
+                                break;
+                            }
+                            if (bestItem == null) bestItem = item;
+                        }
+                        if (bestItem != null) {
+                            JSONObject item = bestItem;
                             JSONObject img = item.optJSONObject("i");
                             if (img != null) {
                                 String imgUrl = img.optString("imageUrl", "");
                                 if (!imgUrl.isEmpty()) {
                                     if (imgUrl.contains("._V1_.")) {
-                                        imgUrl = imgUrl.replace("._V1_.", "._V1_UX500.");
+                                        imgUrl = imgUrl.replace("._V1_.", "._V1_UX800.");
                                     }
                                     String localDataUri = downloadAndCachePoster(imgUrl, q);
                                     out.put("poster", localDataUri);
