@@ -2,6 +2,7 @@ package com.clayhub.app;
 
 import android.content.ContentUris;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.graphics.Canvas;
@@ -37,7 +38,9 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -45,6 +48,7 @@ import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
 import java.io.File;
+import java.util.Collections;
 import java.util.Locale;
 
 public class VideoPlayerActivity extends AppCompatActivity {
@@ -62,6 +66,11 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private IconButton muteBtn;
     private TextView speedLabel;
     private TextView aspectLabel;
+    private TextView subLabel;
+    private static final int REQ_SUBTITLE_PICKER = 9104;
+    private Uri currentVideoUri;
+    private Uri currentSubtitleUri;
+    private boolean subtitlesEnabled = true;
     private TextView elapsedView;
     private TextView durationView;
     private SeekBar seekBar;
@@ -282,10 +291,27 @@ public class VideoPlayerActivity extends AppCompatActivity {
         setContentView(root);
         hideSystemBars();
 
-        // 6. Initialize Media3 ExoPlayer with auto-resume
+        // 6. Initialize Media3 ExoPlayer with auto-resume & auto-.srt detection
+        currentVideoUri = videoUri;
+        if (filePath != null && !filePath.isEmpty()) {
+            int dot = filePath.lastIndexOf('.');
+            if (dot > 0) {
+                String base = filePath.substring(0, dot);
+                File srt1 = new File(base + ".srt");
+                File srt2 = new File(base + ".SRT");
+                if (srt1.exists() && srt1.canRead()) {
+                    currentSubtitleUri = Uri.fromFile(srt1);
+                } else if (srt2.exists() && srt2.canRead()) {
+                    currentSubtitleUri = Uri.fromFile(srt2);
+                }
+            }
+        }
         player = new ExoPlayer.Builder(this).build();
         playerView.setPlayer(player);
-        player.setMediaItem(MediaItem.fromUri(videoUri));
+        player.setMediaItem(buildMediaItem(currentVideoUri, currentSubtitleUri));
+        if (subLabel != null && currentSubtitleUri != null) {
+            subLabel.setText("CC On");
+        }
         player.addListener(new Player.Listener() {
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
@@ -540,7 +566,49 @@ public class VideoPlayerActivity extends AppCompatActivity {
         View spacer = new View(this);
         actionRow.addView(spacer, new LinearLayout.LayoutParams(0, dp(1), 1f));
 
-        // Right: Screen Adjust (Fit / Full Crop / Stretch) + Rotate
+        // Right: CC Subtitles (.srt/.vtt) + Screen Adjust (Fit / Full Crop / Stretch) + Rotate
+        LinearLayout subPill = makeControlPill();
+        IconButton subIcon = new IconButton(this, "subtitle", dp(18), false);
+        subPill.addView(subIcon);
+        subLabel = new TextView(this);
+        subLabel.setText("CC");
+        subLabel.setTextColor(Color.WHITE);
+        subLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        subLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams subLblLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        subLblLp.leftMargin = dp(4);
+        subPill.addView(subLabel, subLblLp);
+        subPill.setOnClickListener(v -> {
+            if (currentSubtitleUri == null) {
+                openSubtitlePicker();
+            } else {
+                subtitlesEnabled = !subtitlesEnabled;
+                if (player != null) {
+                    player.setTrackSelectionParameters(
+                        player.getTrackSelectionParameters()
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled)
+                            .build()
+                    );
+                }
+                subLabel.setText(subtitlesEnabled ? "CC On" : "CC Off");
+                showBadge(subtitlesEnabled ? "Subtitles On (Hold to change)" : "Subtitles Off");
+                scheduleAutoHideHud();
+            }
+        });
+        subPill.setOnLongClickListener(v -> {
+            openSubtitlePicker();
+            return true;
+        });
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        spLp.rightMargin = dp(8);
+        subPill.setLayoutParams(spLp);
+        actionRow.addView(subPill);
+
         LinearLayout aspectPill = makeControlPill();
         IconButton aspectIcon = new IconButton(this, "aspect", dp(18), false);
         aspectPill.addView(aspectIcon);
@@ -813,6 +881,61 @@ public class VideoPlayerActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
+    private MediaItem buildMediaItem(Uri videoUri, Uri subUri) {
+        MediaItem.Builder mb = new MediaItem.Builder().setUri(videoUri);
+        if (subUri != null) {
+            String pathStr = subUri.toString().toLowerCase(Locale.US);
+            String mime = pathStr.endsWith(".vtt") ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
+            MediaItem.SubtitleConfiguration subCfg = new MediaItem.SubtitleConfiguration.Builder(subUri)
+                .setMimeType(mime)
+                .setLanguage("en")
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build();
+            mb.setSubtitleConfigurations(Collections.singletonList(subCfg));
+        }
+        return mb.build();
+    }
+
+    private void openSubtitlePicker() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            startActivityForResult(intent, REQ_SUBTITLE_PICKER);
+        } catch (Exception e) {
+            showBadge("Cannot open subtitle picker");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SUBTITLE_PICKER && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri picked = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(picked, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {}
+            currentSubtitleUri = picked;
+            subtitlesEnabled = true;
+            if (player != null && currentVideoUri != null) {
+                long pos = player.getCurrentPosition();
+                boolean playNow = player.isPlaying();
+                player.setTrackSelectionParameters(
+                    player.getTrackSelectionParameters()
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .build()
+                );
+                player.setMediaItem(buildMediaItem(currentVideoUri, currentSubtitleUri), pos);
+                player.prepare();
+                player.setPlayWhenReady(playNow);
+            }
+            if (subLabel != null) subLabel.setText("CC On");
+            showBadge("Subtitles Loaded");
+            scheduleAutoHideHud();
+        }
+    }
+
     private void enterPipSafe() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1014,6 +1137,12 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 c.drawRoundRect(new RectF(cx - 6.0f * u, cy - 4.8f * u, cx + 6.0f * u, cy + 4.8f * u), 2f * u, 2f * u, strokePaint);
                 fillPaint.setStyle(Paint.Style.FILL);
                 c.drawRoundRect(new RectF(cx + 0.2f * u, cy + 0.2f * u, cx + 4.8f * u, cy + 3.6f * u), 1.1f * u, 1.1f * u, fillPaint);
+            } else if ("subtitle".equals(type)) {
+                c.drawRoundRect(new RectF(cx - 6.2f * u, cy - 4.5f * u, cx + 6.2f * u, cy + 4.5f * u), 2.2f * u, 2.2f * u, strokePaint);
+                c.drawLine(cx - 3.6f * u, cy - 1.0f * u, cx + 0.6f * u, cy - 1.0f * u, strokePaint);
+                c.drawLine(cx + 2.2f * u, cy - 1.0f * u, cx + 3.6f * u, cy - 1.0f * u, strokePaint);
+                c.drawLine(cx - 3.6f * u, cy + 1.8f * u, cx - 1.2f * u, cy + 1.8f * u, strokePaint);
+                c.drawLine(cx + 0.4f * u, cy + 1.8f * u, cx + 3.6f * u, cy + 1.8f * u, strokePaint);
             } else if ("rotate".equals(type)) {
                 c.drawRoundRect(new RectF(cx - 5.8f * u, cy - 3.6f * u, cx + 5.8f * u, cy + 3.6f * u), 2f * u, 2f * u, strokePaint);
                 c.drawCircle(cx + 3.0f * u, cy, 0.9f * u, fillPaint);
