@@ -37,6 +37,20 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Add Media3 ExoPlayer Built-in HD Cinema Player Dependencies
+        run: |
+          python3 - << 'PY'
+          gradle_path = 'android/app/build.gradle'
+          with open(gradle_path, 'r', encoding='utf-8') as f:
+              g = f.read()
+          deps = "\n    implementation 'androidx.media3:media3-exoplayer:1.4.1'\n    implementation 'androidx.media3:media3-ui:1.4.1'\n"
+          if 'media3-exoplayer' not in g:
+              g = g.replace('dependencies {', 'dependencies {' + deps, 1)
+              with open(gradle_path, 'w', encoding='utf-8') as f:
+                  f.write(g)
+          print("Added Media3 ExoPlayer dependencies to build.gradle.")
+          PY
+
       - name: Install Real Native Android Bridge (MainActivity.java)
         run: |
           mkdir -p android/app/src/main/java/com/clayhub/app
@@ -75,7 +89,7 @@ jobs:
               xml = xml.replace('<manifest ', '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
 
           xml = xml.replace('<application', inject + '\n    <application', 1)
-          svc = '        <service android:name=".MusicService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n    </application>'
+          svc = '        <service android:name=".MusicService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n        <activity android:name=".VideoPlayerActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" android:screenOrientation="sensor" android:theme="@style/Theme.AppCompat.NoActionBar" android:exported="false" />\n    </application>'
           if 'MusicService' not in xml:
               xml = xml.replace('</application>', svc, 1)
           with open(manifest_path, 'w', encoding='utf-8') as f:
