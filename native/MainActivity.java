@@ -310,6 +310,122 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         }
 
         @JavascriptInterface
+        public void setNativeEqPreset(String preset) {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(ctx, MusicService.class);
+                    i.setAction(MusicService.ACTION_EQ);
+                    i.putExtra("preset", preset != null ? preset : "Balanced");
+                    ctx.startService(i);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public String fetchSongLyricsJson(String title, String artist) {
+            JSONObject out = new JSONObject();
+            try {
+                String cleanTitle = title == null ? "" : title.trim();
+                String cleanArtist = artist == null ? "" : artist.trim();
+                if (cleanTitle.isEmpty()) {
+                    out.put("found", false);
+                    return out.toString();
+                }
+                String key = (cleanTitle + "_" + cleanArtist).toLowerCase().replaceAll("[^a-z0-9]+", "_");
+                if (key.length() > 64) key = key.substring(0, 64);
+                File dir = new File(ctx.getFilesDir(), "lyrics");
+                if (!dir.exists()) dir.mkdirs();
+                File cacheFile = new File(dir, key + ".txt");
+                if (cacheFile.exists() && cacheFile.length() > 10) {
+                    byte[] rawBytes = new byte[(int) cacheFile.length()];
+                    java.io.FileInputStream fis = new java.io.FileInputStream(cacheFile);
+                    fis.read(rawBytes);
+                    fis.close();
+                    out.put("found", true);
+                    out.put("lyrics", new String(rawBytes, "UTF-8"));
+                    out.put("cached", true);
+                    return out.toString();
+                }
+
+                String query = cleanTitle;
+                if (!cleanArtist.isEmpty() && !cleanArtist.equalsIgnoreCase("Unknown Artist")) {
+                    query = cleanTitle + " " + cleanArtist.split("[,&•]")[0].trim();
+                }
+                String apiUrl = "https://lrclib.net/api/search?q=" + java.net.URLEncoder.encode(query, "UTF-8");
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(apiUrl).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(7000);
+                conn.setReadTimeout(7000);
+                conn.setRequestProperty("User-Agent", "ClayHubAndroid/1.0");
+                int code = conn.getResponseCode();
+                if (code == 200) {
+                    java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(conn.getInputStream(), "UTF-8"));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    br.close();
+                    org.json.JSONArray arr = new org.json.JSONArray(sb.toString());
+                    for (int idx = 0; idx < arr.length(); idx++) {
+                        JSONObject item = arr.getJSONObject(idx);
+                        String plain = item.optString("plainLyrics", "").trim();
+                        if (!plain.isEmpty()) {
+                            java.io.FileOutputStream fos = new java.io.FileOutputStream(cacheFile);
+                            fos.write(plain.getBytes("UTF-8"));
+                            fos.close();
+                            out.put("found", true);
+                            out.put("lyrics", plain);
+                            out.put("trackName", item.optString("trackName", cleanTitle));
+                            out.put("artistName", item.optString("artistName", cleanArtist));
+                            return out.toString();
+                        }
+                    }
+                }
+                out.put("found", false);
+            } catch (Exception e) {
+                try { out.put("found", false); } catch (Exception ignored) {}
+            }
+            return out.toString();
+        }
+
+        @JavascriptInterface
+        public String getWeeklyUsageJson() {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            try {
+                UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
+                if (usm == null) return arr.toString();
+                String[] dayNames = new String[]{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+                java.util.Calendar cal = java.util.Calendar.getInstance();
+                cal.set(java.util.Calendar.HOUR_OF_DAY, 0);
+                cal.set(java.util.Calendar.MINUTE, 0);
+                cal.set(java.util.Calendar.SECOND, 0);
+                cal.set(java.util.Calendar.MILLISECOND, 0);
+                for (int offset = 6; offset >= 0; offset--) {
+                    java.util.Calendar startCal = (java.util.Calendar) cal.clone();
+                    startCal.add(java.util.Calendar.DAY_OF_YEAR, -offset);
+                    long startMs = startCal.getTimeInMillis();
+                    long endMs = (offset == 0) ? System.currentTimeMillis() : (startMs + 86400000L);
+                    java.util.List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startMs, endMs);
+                    long totalMs = 0;
+                    if (stats != null) {
+                        for (UsageStats us : stats) {
+                            long fg = us.getTotalTimeInForeground();
+                            if (fg > 0 && us.getLastTimeUsed() >= startMs) {
+                                totalMs += fg;
+                            }
+                        }
+                    }
+                    int mins = (int) Math.min(960, totalMs / 60000L);
+                    JSONObject dayObj = new JSONObject();
+                    dayObj.put("day", offset == 0 ? "Today" : dayNames[startCal.get(java.util.Calendar.DAY_OF_WEEK) - 1]);
+                    dayObj.put("minutes", mins);
+                    dayObj.put("hours", Math.round((mins / 60.0) * 10.0) / 10.0);
+                    arr.put(dayObj);
+                }
+            } catch (Exception ignored) {}
+            return arr.toString();
+        }
+
+        @JavascriptInterface
         public String getNativeAudioStateJson() {
             JSONObject obj = new JSONObject();
             try {
