@@ -2585,7 +2585,11 @@
                 </div>
                 <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 -mx-1 sm:mx-0">
                   ${moviesList.map(v => `
-                    <button type="button" data-open-detail="${v.id}" class="clay-card clay-card-hover p-0 overflow-hidden text-left cursor-pointer group rounded-[20px] flex flex-col">
+                    <div class="relative clay-card clay-card-hover p-0 overflow-hidden rounded-[20px] flex flex-col group">
+                      <button type="button" data-media-menu="video:${v.id}" class="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-sm text-white flex items-center justify-center cursor-pointer shadow" title="More options" aria-label="More options">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+                      </button>
+                      <button type="button" data-open-detail="${v.id}" class="w-full text-left cursor-pointer flex flex-col flex-1">
                       <div class="relative aspect-[2/3] w-full overflow-hidden bg-[#141a24]">
                         ${v.poster ? `
                           <img src="${v.poster}" alt="${v.title}" class="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300" />
@@ -2605,7 +2609,8 @@
                           <span class="shrink-0 ml-1">${v.duration || ''}</span>
                         </div>
                       </div>
-                    </button>
+                      </button>
+                    </div>
                   `).join('')}
                 </div>
               ` : ''}
@@ -2617,7 +2622,11 @@
                 </div>
                 <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3.5 -mx-1 sm:mx-0">
                   ${clipsList.map(v => `
-                    <button type="button" data-play-clip="${v.id}" class="clay-card clay-card-hover p-0 overflow-hidden text-left cursor-pointer group rounded-[18px] flex flex-col">
+                    <div class="relative clay-card clay-card-hover p-0 overflow-hidden rounded-[18px] flex flex-col group">
+                      <button type="button" data-media-menu="video:${v.id}" class="absolute top-1.5 right-1.5 z-10 w-7 h-7 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-sm text-white flex items-center justify-center cursor-pointer shadow" title="More options" aria-label="More options">
+                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+                      </button>
+                      <button type="button" data-play-clip="${v.id}" class="w-full text-left cursor-pointer flex flex-col flex-1">
                       <div class="relative aspect-video w-full overflow-hidden bg-[#141a24]">
                         ${v.poster ? `
                           <img src="${v.poster}" alt="${v.title}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
@@ -2630,7 +2639,8 @@
                         <div class="font-bold text-xs leading-snug line-clamp-1">${v.title}</div>
                         <div class="text-[10px] font-semibold text-muted mt-0.5 truncate">${v.size || 'Offline'}</div>
                       </div>
-                    </button>
+                      </button>
+                    </div>
                   `).join('')}
                 </div>
               ` : ''}
@@ -2781,8 +2791,11 @@
             <div class="font-extrabold text-[13.5px] leading-snug line-clamp-2 ${isCur ? 'text-[#d9714b] dark:text-[#f79d79]' : ''}">${t.title}</div>
             <div class="text-[11px] text-muted font-semibold truncate mt-0.5">${t.artist.split('•')[0].trim()}${t.duration ? ' • ' + t.duration : ''}</div>
           </button>
-          <button type="button" data-fav="${t.id}" class="w-8 h-8 rounded-full shrink-0 flex items-center justify-center text-sm cursor-pointer hover:scale-110 transition-transform" title="Favorite">
+          <button type="button" data-fav="${t.id}" class="w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-sm cursor-pointer hover:scale-110 transition-transform" title="Favorite">
             ${t.fav ? '❤️' : '🤍'}
+          </button>
+          <button type="button" data-media-menu="song:${t.id}" class="w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-muted hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer" title="More options" aria-label="More options">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
           </button>
         </div>
       `;
@@ -3968,6 +3981,15 @@
       });
 
       // JioHotstar Poster Detail & Player Flow bindings
+      document.querySelectorAll('[data-media-menu]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const raw = btn.getAttribute('data-media-menu') || '';
+          const parts = raw.split(':');
+          if (parts.length >= 2) openMediaActionSheet(parts[0], parts.slice(1).join(':'));
+        });
+      });
+
       document.querySelectorAll('[data-open-detail]').forEach(btn => {
         btn.addEventListener('click', () => {
           state.currentVideoId = btn.getAttribute('data-open-detail');
@@ -4470,6 +4492,135 @@
     // =====================================================
     // MODALS
     // =====================================================
+    function triggerNativeShare(kind, item) {
+      if (!item) return;
+      const mime = kind === 'video' ? 'video/*' : 'audio/*';
+      if (window.ClayNative && window.ClayNative.shareNativeMedia && (item.mediaId || item.rawPath)) {
+        const ok = window.ClayNative.shareNativeMedia(Number(item.mediaId || 0), item.rawPath || '', mime, item.title || 'Media');
+        if (ok) return;
+      }
+      if (navigator.share) {
+        navigator.share({ title: item.title || 'ClayHub Media', text: (item.title || '') + (item.artist ? ' — ' + item.artist : '') }).catch(() => {});
+        return;
+      }
+      showToast('📤 Share opens Android Share Sheet (Quick Share / WhatsApp / Telegram) on phone');
+    }
+
+    function openMediaProperties(kind, item) {
+      if (!item) return;
+      const rows = kind === 'video' ? [
+        ['Title', item.title || 'Video'],
+        ['Folder', item.folder || 'Movies'],
+        ['File Size', item.size || item.quality || 'Offline'],
+        ['Duration', item.duration || '—'],
+        ['Storage Path', item.rawPath || '/storage/emulated/0/' + (item.folder || 'Movies')]
+      ] : [
+        ['Title', item.title || 'Song'],
+        ['Artist', item.artist || 'Unknown'],
+        ['Album', item.album || 'Single'],
+        ['Folder', item.folder || 'Music'],
+        ['Format & Size', (item.format || 'MP3') + ' • ' + (item.size || 'Offline')],
+        ['Duration', item.duration || '—'],
+        ['Storage Path', item.rawPath || '/storage/emulated/0/' + (item.folder || 'Music')]
+      ];
+      openModal(`
+        <h3 class="font-black text-lg mb-3">ℹ️ File Properties</h3>
+        <div class="space-y-2">
+          ${rows.map(r => `
+            <div class="clay-pill px-3.5 py-2.5 rounded-2xl">
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-muted">${r[0]}</div>
+              <div class="text-xs font-bold mt-0.5 break-all">${r[1]}</div>
+            </div>
+          `).join('')}
+        </div>
+      `);
+    }
+
+    function openMediaActionSheet(kind, id) {
+      const item = kind === 'video' ? VIDEOS.find(v => v.id === id) : TRACKS.find(t => t.id === id);
+      if (!item) return;
+      const isVid = kind === 'video';
+      const actions = isVid ? [
+        { act: 'play', icon: '▶', label: 'Play in ClayHub Cinema', sub: 'Built-in ExoPlayer (Brightness & Volume swipes)' },
+        { act: 'share', icon: '📤', label: 'Share ' + (item.isMovie ? 'Movie' : 'Video'), sub: 'Quick Share, WhatsApp, Telegram, Bluetooth' },
+        { act: 'external', icon: '↗', label: 'Open With External Player', sub: 'VLC, MX Player or Gallery' },
+        { act: 'fav', icon: item.fav ? '💔' : '❤️', label: item.fav ? 'Remove from Favorites' : 'Add to Favorites', sub: 'Save to your liked videos' },
+        ...(item.isMovie ? [{ act: 'poster', icon: '✨', label: 'Refresh HD Official Poster', sub: 'Fetch MoviesWood-style 2:3 cover' }] : []),
+        { act: 'props', icon: 'ℹ️', label: 'Properties & File Path', sub: (item.size || 'Offline') + ' • ' + (item.duration || '') }
+      ] : [
+        { act: 'play', icon: '▶', label: 'Play Now', sub: (item.artist || 'Offline') + ' • ' + (item.duration || '') },
+        { act: 'share', icon: '📤', label: 'Share Song', sub: 'Quick Share, WhatsApp, Telegram, Bluetooth' },
+        { act: 'fav', icon: item.fav ? '💔' : '❤️', label: item.fav ? 'Remove from Favorites' : 'Add to Favorites', sub: 'Save to liked songs' },
+        { act: 'lyrics', icon: '🎤', label: 'View Song Lyrics', sub: 'Open full player with LRCLIB lyrics' },
+        { act: 'props', icon: 'ℹ️', label: 'Properties & File Path', sub: (item.format || 'MP3') + ' • ' + (item.size || 'Offline') }
+      ];
+
+      openModal(`
+        <h3 class="font-black text-base mb-3 pr-6 line-clamp-2">${item.title}</h3>
+        <div class="space-y-2">
+          ${actions.map(a => `
+            <button type="button" data-sheet-act="${a.act}" class="w-full clay-pill px-3.5 py-2.5 rounded-2xl flex items-center gap-3 text-left cursor-pointer hover:scale-[1.01] transition-transform">
+              <span class="w-9 h-9 rounded-xl bg-black/5 dark:bg-white/10 flex items-center justify-center text-base shrink-0">${a.icon}</span>
+              <div class="min-w-0 flex-1">
+                <div class="font-extrabold text-sm leading-tight truncate">${a.label}</div>
+                <div class="text-[11px] text-muted font-semibold truncate mt-0.5">${a.sub}</div>
+              </div>
+            </button>
+          `).join('')}
+        </div>
+      `);
+
+      const modalBody = document.getElementById('modalBody');
+      if (modalBody) {
+        modalBody.querySelectorAll('[data-sheet-act]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const act = btn.getAttribute('data-sheet-act');
+            closeModal();
+            if (act === 'play') {
+              if (isVid) {
+                state.currentVideoId = item.id;
+                if (window.ClayNative && window.ClayNative.playNativeVideoInApp && (item.mediaId || item.rawPath)) {
+                  if (state.isPlaying) { state.isPlaying = false; stopAudioEngine(); }
+                  const ok = window.ClayNative.playNativeVideoInApp(Number(item.mediaId || 0), item.rawPath || '', item.title || 'Video');
+                  if (ok) return;
+                }
+                state.videoViewMode = 'player';
+                state.videoPlaying = true;
+                renderView();
+                startVideoEngine();
+              } else {
+                state.isPlaying = false;
+                playMedia(item.id);
+              }
+            } else if (act === 'share') {
+              triggerNativeShare(kind, item);
+            } else if (act === 'external') {
+              if (window.ClayNative && window.ClayNative.openVideoExternalById && item.mediaId) {
+                window.ClayNative.openVideoExternalById(Number(item.mediaId));
+              } else if (window.ClayNative && window.ClayNative.openVideoExternal && item.rawPath) {
+                window.ClayNative.openVideoExternal(item.rawPath);
+              } else {
+                showToast('↗ External player chooser opens on Android device');
+              }
+            } else if (act === 'fav') {
+              if (isVid) toggleVideoFavorite(item.id);
+              else toggleFavorite(item.id);
+            } else if (act === 'poster') {
+              fetchOfficialMoviePoster(item, false);
+            } else if (act === 'lyrics') {
+              state.currentTrackId = item.id;
+              state.nowPlayingSubTab = 'lyrics';
+              state.nowPlayingOpen = true;
+              renderNowPlayingSheet();
+              fetchRealLyricsForTrack(item, false);
+            } else if (act === 'props') {
+              openMediaProperties(kind, item);
+            }
+          });
+        });
+      }
+    }
+
     function openModal(html) {
       document.getElementById('modalBody').innerHTML = html;
       document.getElementById('modalOverlay').classList.remove('hidden');
@@ -4744,6 +4895,7 @@
                 fav: false,
                 blobUrl: fileUrl,
                 rawPath: t.path || '',
+                mediaId: Number(t.mediaId || 0),
                 chords: [[261.63,329.63,392.00,493.88],[220.00,261.63,329.63,392.00]],
                 bpm: 88
               });
