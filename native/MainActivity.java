@@ -587,6 +587,57 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         }
 
         @JavascriptInterface
+        public boolean shareNativeMedia(long mediaId, String filePath, String mimeType, String title) {
+            try {
+                boolean isVideo = mimeType != null && mimeType.startsWith("video");
+                Uri shareUri = null;
+                if (mediaId > 0) {
+                    Uri base = isVideo
+                        ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                        : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                    shareUri = android.content.ContentUris.withAppendedId(base, mediaId);
+                } else if (filePath != null && !filePath.isEmpty()) {
+                    Uri base = isVideo
+                        ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                        : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                    Cursor cur = ctx.getContentResolver().query(
+                        base,
+                        new String[]{MediaStore.MediaColumns._ID},
+                        MediaStore.MediaColumns.DATA + "=?",
+                        new String[]{filePath},
+                        null
+                    );
+                    if (cur != null) {
+                        if (cur.moveToFirst()) {
+                            long foundId = cur.getLong(0);
+                            shareUri = android.content.ContentUris.withAppendedId(base, foundId);
+                        }
+                        cur.close();
+                    }
+                }
+                if (shareUri == null) return false;
+                final Uri finalUri = shareUri;
+                final String finalMime = (mimeType != null && !mimeType.isEmpty()) ? mimeType : (isVideo ? "video/*" : "audio/*");
+                final String finalTitle = (title != null && !title.isEmpty()) ? title : "Share Media";
+                runOnUiThread(() -> {
+                    try {
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType(finalMime);
+                        send.putExtra(Intent.EXTRA_STREAM, finalUri);
+                        send.putExtra(Intent.EXTRA_SUBJECT, finalTitle);
+                        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent chooser = Intent.createChooser(send, "Share " + finalTitle);
+                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(chooser);
+                    } catch (Exception ignored) {}
+                });
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
         public String getOfflineMusicJson() {
             JSONArray arr = new JSONArray();
             Map<String, String> albumArtCache = new HashMap<>();
@@ -599,7 +650,8 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                     MediaStore.Audio.Media.ALBUM,
                     MediaStore.Audio.Media.DURATION,
                     MediaStore.Audio.Media.SIZE,
-                    MediaStore.Audio.Media.DATA
+                    MediaStore.Audio.Media.DATA,
+                    MediaStore.Audio.Media._ID
                 };
                 String sel = MediaStore.Audio.Media.IS_MUSIC + "!= 0 AND " + MediaStore.Audio.Media.DURATION + " > 15000";
                 Cursor c = cr.query(uri, proj, sel, null, MediaStore.Audio.Media.DATE_ADDED + " DESC");
@@ -626,7 +678,9 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                             albumArtCache.put(artKey, artB64);
                         }
 
+                        long audioId = c.getLong(6);
                         JSONObject obj = new JSONObject();
+                        obj.put("mediaId", audioId);
                         obj.put("title", title != null ? title : f.getName());
                         obj.put("artist", (artist != null && !artist.equals("<unknown>")) ? artist : "Unknown Artist");
                         obj.put("album", albName);
