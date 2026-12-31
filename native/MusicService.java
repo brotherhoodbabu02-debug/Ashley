@@ -5,7 +5,12 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -56,6 +61,38 @@ public class MusicService extends Service {
     private static Equalizer equalizer = null;
     private static BassBoost bassBoost = null;
     private MediaSession mediaSession = null;
+    private AudioManager audioManager = null;
+    private AudioFocusRequest focusRequest = null;
+    private boolean noisyReceiverRegistered = false;
+
+    private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent != null && AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                if (isCurrentlyPlaying()) {
+                    pausePlayback();
+                    if (listener != null) listener.onControl("toggle");
+                }
+            }
+        }
+    };
+
+    private final AudioManager.OnAudioFocusChangeListener focusListener = focusChange -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            if (isCurrentlyPlaying()) {
+                pausePlayback();
+                if (listener != null) listener.onControl("toggle");
+            }
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            try {
+                if (mediaPlayer != null && !isMuted) mediaPlayer.setVolume(0.25f, 0.25f);
+            } catch (Exception ignored) {}
+        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            try {
+                if (mediaPlayer != null && !isMuted) mediaPlayer.setVolume(1.0f, 1.0f);
+            } catch (Exception ignored) {}
+        }
+    };
 
     public static boolean isCurrentlyPlaying() {
         try {
@@ -88,8 +125,49 @@ public class MusicService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         createNotificationChannel();
         initMediaSession();
+        try {
+            IntentFilter filter = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(noisyReceiver, filter);
+            }
+            noisyReceiverRegistered = true;
+        } catch (Exception ignored) {}
+    }
+
+    private void requestPlaybackAudioFocus() {
+        try {
+            if (audioManager == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+                focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener(focusListener)
+                    .build();
+                audioManager.requestAudioFocus(focusRequest);
+            } else {
+                audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void abandonPlaybackAudioFocus() {
+        try {
+            if (audioManager == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
+                audioManager.abandonAudioFocusRequest(focusRequest);
+            } else {
+                audioManager.abandonAudioFocus(focusListener);
+            }
+        } catch (Exception ignored) {}
     }
 
     private void initMediaSession() {
@@ -300,6 +378,7 @@ public class MusicService extends Service {
     private void playFile(String path, int startSec) {
         try {
             if (mediaPlayer != null && path.equals(currentPath)) {
+                requestPlaybackAudioFocus();
                 if (startSec > 0) mediaPlayer.seekTo(startSec * 1000);
                 mediaPlayer.start();
                 updateMediaSessionMetadata();
@@ -320,6 +399,7 @@ public class MusicService extends Service {
             );
             mediaPlayer.setDataSource(path);
             mediaPlayer.setOnPreparedListener(mp -> {
+                requestPlaybackAudioFocus();
                 float vol = isMuted ? 0.0f : 1.0f;
                 mp.setVolume(vol, vol);
                 if (startSec > 0) mp.seekTo(startSec * 1000);
@@ -353,6 +433,7 @@ public class MusicService extends Service {
     private void resumePlayback() {
         try {
             if (mediaPlayer != null && !mediaPlayer.isPlaying()) {
+                requestPlaybackAudioFocus();
                 mediaPlayer.start();
             }
             updateMediaSessionState();
@@ -523,6 +604,11 @@ public class MusicService extends Service {
 
     @Override
     public void onDestroy() {
+        if (noisyReceiverRegistered) {
+            try { unregisterReceiver(noisyReceiver); } catch (Exception ignored) {}
+            noisyReceiverRegistered = false;
+        }
+        abandonPlaybackAudioFocus();
         releasePlayer();
         if (mediaSession != null) {
             try {

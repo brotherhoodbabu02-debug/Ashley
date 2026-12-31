@@ -20,6 +20,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
 import android.text.TextUtils;
+import android.app.PictureInPictureParams;
+import android.content.res.Configuration;
+import android.util.Rational;
 import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
@@ -387,6 +390,15 @@ public class VideoPlayerActivity extends AppCompatActivity {
             showBadge("Screen Locked");
         });
         topBar.addView(lockBtn);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            IconButton pipBtn = new IconButton(this, "pip", dp(38), true);
+            LinearLayout.LayoutParams pipLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+            pipLp.leftMargin = dp(8);
+            pipBtn.setLayoutParams(pipLp);
+            pipBtn.setOnClickListener(v -> enterPipSafe());
+            topBar.addView(pipBtn);
+        }
 
         parent.addView(topBar, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -801,9 +813,52 @@ public class VideoPlayerActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
+    private void enterPipSafe() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                setHudVisible(false);
+                if (unlockWrap != null) unlockWrap.setVisibility(View.GONE);
+                PictureInPictureParams params = new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(16, 9))
+                    .build();
+                enterPictureInPictureMode(params);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPip, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPip, newConfig);
+        if (isInPip) {
+            setHudVisible(false);
+            if (unlockWrap != null) unlockWrap.setVisibility(View.GONE);
+        } else {
+            hideSystemBars();
+            setHudVisible(true);
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (player != null && player.isPlaying() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            enterPipSafe();
+        }
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
+        saveProgress();
+        boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode();
+        if (!inPip && player != null) {
+            player.pause();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
         saveProgress();
         if (player != null) player.pause();
     }
@@ -955,6 +1010,10 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 tri.close();
                 fillPaint.setStyle(Paint.Style.FILL);
                 c.drawPath(tri, fillPaint);
+            } else if ("pip".equals(type)) {
+                c.drawRoundRect(new RectF(cx - 6.0f * u, cy - 4.8f * u, cx + 6.0f * u, cy + 4.8f * u), 2f * u, 2f * u, strokePaint);
+                fillPaint.setStyle(Paint.Style.FILL);
+                c.drawRoundRect(new RectF(cx + 0.2f * u, cy + 0.2f * u, cx + 4.8f * u, cy + 3.6f * u), 1.1f * u, 1.1f * u, fillPaint);
             } else if ("rotate".equals(type)) {
                 c.drawRoundRect(new RectF(cx - 5.8f * u, cy - 3.6f * u, cx + 5.8f * u, cy + 3.6f * u), 2f * u, 2f * u, strokePaint);
                 c.drawCircle(cx + 3.0f * u, cy, 0.9f * u, fillPaint);

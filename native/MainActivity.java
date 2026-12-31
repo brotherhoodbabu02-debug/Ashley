@@ -972,6 +972,25 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         }
 
         @JavascriptInterface
+        public String getContinueWatchingJson() {
+            JSONObject out = new JSONObject();
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences("clayhub_vid_pos", Context.MODE_PRIVATE);
+                Map<String, ?> all = prefs.getAll();
+                if (all != null) {
+                    for (String k : all.keySet()) {
+                        Object v = all.get(k);
+                        if (v instanceof Long) {
+                            long ms = (Long) v;
+                            if (ms > 3000L) out.put(k, ms);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            return out.toString();
+        }
+
+        @JavascriptInterface
         public String getOfflineVideosJson() {
             JSONArray arr = new JSONArray();
             try {
