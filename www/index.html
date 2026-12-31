@@ -535,7 +535,7 @@
       { id: 'videos', label: 'Videos', icon: '🎬', mobile: true },
       { id: 'apps', label: 'Apps', icon: '📱', mobile: true },
       { id: 'health', label: 'Health & Data', icon: '👟', mobile: true },
-      { id: 'activity', label: 'Activity', icon: '📈', mobile: true },
+      { id: 'activity', label: 'Activity', icon: '📈', mobile: false },
       { id: 'favorites', label: 'Favorites', icon: '❤️', mobile: false },
       { id: 'playlists', label: 'Playlists', icon: '🎶', mobile: false },
       { id: 'podcasts', label: 'Podcasts', icon: '🎙️', mobile: false },
@@ -630,6 +630,46 @@
 
     const lyricsCache = {};
     let lyricsLoadingId = null;
+
+    function escHtml(val) {
+      return String(val == null ? '' : val)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function exportClayHubBackup() {
+      try {
+        const payload = {
+          app: 'ClayHub',
+          exportedAt: new Date().toISOString(),
+          userName: state.userName,
+          eqPreset: state.eqPreset,
+          dailyGoalHrs: state.dailyGoalHrs,
+          stepGoal: state.stepGoal,
+          waterGlasses: state.waterGlasses,
+          sleepHours: state.sleepHours,
+          mood: state.mood,
+          habits: state.habits,
+          favoriteSongTitles: TRACKS.filter(t => t.fav).map(t => t.title),
+          favoriteVideoTitles: VIDEOS.filter(v => v.fav).map(v => v.title)
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'clayhub-backup-' + getTodayDateKey() + '.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('✅ Backup JSON downloaded!');
+      } catch (e) {
+        showToast('Could not export backup.');
+      }
+    }
 
     function getTodayDateKey() {
       const d = new Date();
@@ -1605,7 +1645,7 @@
                       <div class="py-8 text-center text-sm font-bold text-white/80">Searching real lyrics for "${cur.title}"...</div>
                     ` : realLines ? `
                       <div class="space-y-2.5">
-                        ${realLines.map(line => `<p class="text-sm sm:text-base font-bold text-white/90 leading-relaxed">${line}</p>`).join('')}
+                        ${realLines.map(line => `<p class="text-sm sm:text-base font-bold text-white/90 leading-relaxed">${escHtml(line)}</p>`).join('')}
                       </div>
                     ` : `
                       <div class="py-6 text-center space-y-2">
@@ -2493,6 +2533,35 @@
           </label>
         </div>
 
+        ${(() => {
+          const cwList = VIDEOS.filter(v => Number(v.savedTimeSec || 0) > 5);
+          if (!cwList.length) return '';
+          return `
+            <section class="space-y-2">
+              <div class="flex items-center justify-between px-0.5">
+                <span class="text-xs font-extrabold text-muted">▶ Continue Watching</span>
+              </div>
+              <div class="flex items-center gap-3 overflow-x-auto pb-1">
+                ${cwList.slice(0, 6).map(v => {
+                  const pct = Math.min(98, Math.max(5, Math.round((Number(v.savedTimeSec || 0) / Math.max(1, Number(v.durationSec || 1))) * 100)));
+                  return `
+                    <button type="button" data-play-clip="${v.id}" class="clay-card clay-card-hover p-0 overflow-hidden text-left cursor-pointer rounded-[18px] w-44 shrink-0 flex flex-col">
+                      <div class="relative aspect-video w-full overflow-hidden bg-[#141a24]">
+                        ${v.poster ? `<img src="${v.poster}" alt="" class="w-full h-full object-cover" />` : `<div class="w-full h-full flex items-center justify-center text-2xl">🎬</div>`}
+                        <span class="absolute bottom-2 right-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-black text-white">${formatTime(v.savedTimeSec)}</span>
+                        <div class="absolute bottom-0 left-0 right-0 h-1 bg-white/25"><div class="h-full bg-[#f28a63]" style="width:${pct}%"></div></div>
+                      </div>
+                      <div class="px-2.5 py-1.5">
+                        <div class="font-extrabold text-[11.5px] truncate">${escHtml(v.title)}</div>
+                      </div>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+          `;
+        })()}
+
         ${state.videoBrowseMode === 'folders' && state.videoFolderFilter === 'All' ? `
           <!-- REAL PREMIUM FOLDERS WITH SMART APP ICON BADGES (WhatsApp, Flud, Telegram, Instagram, Camera) -->
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 pt-1">
@@ -2788,8 +2857,8 @@
             ${isCur ? `<span class="absolute inset-0 bg-black/45 flex items-center justify-center text-white">${playing ? UI_ICONS.pause('w-4 h-4') : UI_ICONS.play('w-4 h-4')}</span>` : ''}
           </button>
           <button type="button" data-play="${t.id}" class="min-w-0 flex-1 text-left cursor-pointer pr-1">
-            <div class="font-extrabold text-[13.5px] leading-snug line-clamp-2 ${isCur ? 'text-[#d9714b] dark:text-[#f79d79]' : ''}">${t.title}</div>
-            <div class="text-[11px] text-muted font-semibold truncate mt-0.5">${t.artist.split('•')[0].trim()}${t.duration ? ' • ' + t.duration : ''}</div>
+            <div class="font-extrabold text-[13.5px] leading-snug line-clamp-2 ${isCur ? 'text-[#d9714b] dark:text-[#f79d79]' : ''}">${escHtml(t.title)}</div>
+            <div class="text-[11px] text-muted font-semibold truncate mt-0.5">${escHtml(t.artist.split('•')[0].trim())}${t.duration ? ' • ' + escHtml(t.duration) : ''}</div>
           </button>
           <button type="button" data-fav="${t.id}" class="w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-sm cursor-pointer hover:scale-110 transition-transform" title="Favorite">
             ${t.fav ? '❤️' : '🤍'}
@@ -3642,7 +3711,7 @@
       else if (state.activeTab === 'music') container.innerHTML = renderMyMusic();
       else if (state.activeTab === 'videos') container.innerHTML = renderVideos();
       else if (state.activeTab === 'apps') container.innerHTML = banner + renderApps();
-      else if (state.activeTab === 'health') container.innerHTML = renderHealthAndData();
+      else if (state.activeTab === 'health') container.innerHTML = renderHealthAndData() + '<div class="pt-2">' + renderActivity() + '</div>';
       else if (state.activeTab === 'favorites') container.innerHTML = renderFavorites();
       else if (state.activeTab === 'playlists') container.innerHTML = renderPlaylists();
       else if (state.activeTab === 'podcasts') container.innerHTML = renderPodcasts();
@@ -4959,6 +5028,15 @@
             setTimeout(() => fetchAllMoviePosters(true), 600);
           }
         }
+        if (window.ClayNative.getContinueWatchingJson) {
+          try {
+            const cwMap = JSON.parse(window.ClayNative.getContinueWatchingJson() || '{}');
+            VIDEOS.forEach(v => {
+              const savedMs = cwMap[v.rawPath] || cwMap[String(v.mediaId || '')] || 0;
+              if (savedMs > 3000) v.savedTimeSec = Math.floor(savedMs / 1000);
+            });
+          } catch (e) {}
+        }
         if (window.ClayNative.getWeeklyUsageJson) {
           try {
             const wk = JSON.parse(window.ClayNative.getWeeklyUsageJson() || '[]');
@@ -5128,6 +5206,30 @@
     document.getElementById('playPauseBtn').addEventListener('click', togglePlayPause);
     document.getElementById('expandPlayerBtn').addEventListener('click', () => { state.nowPlayingOpen = true; renderNowPlayingSheet(); });
     document.getElementById('nextTrackBtn').addEventListener('click', playNextTrack);
+    (() => {
+      const mp = document.getElementById('miniPlayer');
+      if (mp) {
+        let startY = 0;
+        mp.addEventListener('touchstart', (e) => { if (e.touches && e.touches[0]) startY = e.touches[0].clientY; }, { passive: true });
+        mp.addEventListener('touchend', (e) => {
+          if (e.changedTouches && e.changedTouches[0] && (startY - e.changedTouches[0].clientY) > 35) {
+            state.nowPlayingOpen = true;
+            renderNowPlayingSheet();
+          }
+        }, { passive: true });
+      }
+      const npSheet = document.getElementById('nowPlayingSheet');
+      if (npSheet) {
+        let npStartY = 0;
+        npSheet.addEventListener('touchstart', (e) => { if (e.touches && e.touches[0]) npStartY = e.touches[0].clientY; }, { passive: true });
+        npSheet.addEventListener('touchend', (e) => {
+          if (e.changedTouches && e.changedTouches[0] && (e.changedTouches[0].clientY - npStartY) > 80) {
+            state.nowPlayingOpen = false;
+            renderNowPlayingSheet();
+          }
+        }, { passive: true });
+      }
+    })();
     document.getElementById('prevTrackBtn').addEventListener('click', playPrevTrack);
     document.getElementById('muteBtn').addEventListener('click', () => {
       state.isMuted = !state.isMuted;
