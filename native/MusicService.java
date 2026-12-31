@@ -9,8 +9,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.media.AudioFocusRequest;
-import android.media.AudioManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -19,6 +17,8 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Shader;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
@@ -27,8 +27,16 @@ import android.media.audiofx.Equalizer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MusicService extends Service {
 
@@ -41,6 +49,7 @@ public class MusicService extends Service {
     public static final String ACTION_SEEK = "com.clayhub.app.ACTION_SEEK";
     public static final String ACTION_MUTE = "com.clayhub.app.ACTION_MUTE";
     public static final String ACTION_EQ = "com.clayhub.app.ACTION_EQ";
+    public static final String ACTION_SET_QUEUE = "com.clayhub.app.ACTION_SET_QUEUE";
     public static final String ACTION_STOP = "com.clayhub.app.ACTION_STOP";
 
     private static final String CHANNEL_ID = "clayhub_music_playback";
@@ -52,6 +61,7 @@ public class MusicService extends Service {
 
     public static ControlListener listener = null;
     private static MediaPlayer mediaPlayer = null;
+    private static volatile boolean prepared = false;
     private static String currentPath = "";
     private static String currentTitle = "ClayHub Music";
     private static String currentArtist = "Offline Library";
@@ -60,43 +70,74 @@ public class MusicService extends Service {
     private static String currentEqPreset = "Balanced";
     private static Equalizer equalizer = null;
     private static BassBoost bassBoost = null;
+
+    // Native background queue fallback when Activity is closed
+    private static String[] queuePaths = new String[0];
+    private static String[] queueTitles = new String[0];
+    private static String[] queueArtists = new String[0];
+    private static int queueIndex = -1;
+
+    private boolean playWhenReady = false;
+    private boolean resumeOnGain = false;
     private MediaSession mediaSession = null;
     private AudioManager audioManager = null;
     private AudioFocusRequest focusRequest = null;
     private boolean noisyReceiverRegistered = false;
+    private final ExecutorService artExecutor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent != null && AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
-                if (isCurrentlyPlaying()) {
+                if (isCurrentlyPlaying() || playWhenReady) {
                     pausePlayback();
-                    if (listener != null) listener.onControl("toggle");
+                    notifyState("paused");
                 }
             }
         }
     };
 
     private final AudioManager.OnAudioFocusChangeListener focusListener = focusChange -> {
-        if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            if (isCurrentlyPlaying()) {
-                pausePlayback();
-                if (listener != null) listener.onControl("toggle");
-            }
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            boolean wasPlaying = playWhenReady || isCurrentlyPlaying();
+            pausePlayback();
+            resumeOnGain = wasPlaying;
+            notifyState("paused");
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            resumeOnGain = false;
+            pausePlayback();
+            notifyState("paused");
         } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
             try {
-                if (mediaPlayer != null && !isMuted) mediaPlayer.setVolume(0.25f, 0.25f);
+                if (prepared && mediaPlayer != null && !isMuted) {
+                    mediaPlayer.setVolume(0.25f, 0.25f);
+                }
             } catch (Exception ignored) {}
         } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
             try {
-                if (mediaPlayer != null && !isMuted) mediaPlayer.setVolume(1.0f, 1.0f);
+                if (prepared && mediaPlayer != null && !isMuted) {
+                    mediaPlayer.setVolume(1.0f, 1.0f);
+                }
             } catch (Exception ignored) {}
+            if (resumeOnGain) {
+                resumeOnGain = false;
+                resumePlayback();
+                notifyState("playing");
+            }
         }
     };
 
+    private void notifyState(String eventName) {
+        ControlListener l = listener;
+        if (l != null) {
+            l.onControl(eventName);
+        }
+    }
+
     public static boolean isCurrentlyPlaying() {
         try {
-            return mediaPlayer != null && mediaPlayer.isPlaying();
+            return prepared && mediaPlayer != null && mediaPlayer.isPlaying();
         } catch (Exception e) {
             return false;
         }
@@ -104,7 +145,7 @@ public class MusicService extends Service {
 
     public static int getCurrentPositionMs() {
         try {
-            return mediaPlayer != null ? mediaPlayer.getCurrentPosition() : 0;
+            return (prepared && mediaPlayer != null) ? mediaPlayer.getCurrentPosition() : 0;
         } catch (Exception e) {
             return 0;
         }
@@ -112,7 +153,7 @@ public class MusicService extends Service {
 
     public static int getDurationMs() {
         try {
-            return mediaPlayer != null ? mediaPlayer.getDuration() : 0;
+            return (prepared && mediaPlayer != null) ? mediaPlayer.getDuration() : 0;
         } catch (Exception e) {
             return 0;
         }
@@ -170,6 +211,22 @@ public class MusicService extends Service {
         } catch (Exception ignored) {}
     }
 
+    private void handleSkip(int delta) {
+        if (listener != null) {
+            listener.onControl(delta > 0 ? "next" : "prev");
+            return;
+        }
+        // Fallback: Activity is closed/backgrounded, advance native queue directly
+        if (queuePaths != null && queuePaths.length > 0) {
+            int nextIdx = (queueIndex + delta) % queuePaths.length;
+            if (nextIdx < 0) nextIdx += queuePaths.length;
+            queueIndex = nextIdx;
+            currentTitle = queueTitles[queueIndex];
+            currentArtist = queueArtists[queueIndex];
+            playFile(queuePaths[queueIndex], 0);
+        }
+    }
+
     private void initMediaSession() {
         try {
             mediaSession = new MediaSession(this, "ClayHubMusicSession");
@@ -181,29 +238,29 @@ public class MusicService extends Service {
                 @Override
                 public void onPlay() {
                     resumePlayback();
-                    if (listener != null) listener.onControl("toggle");
+                    notifyState("playing");
                 }
 
                 @Override
                 public void onPause() {
                     pausePlayback();
-                    if (listener != null) listener.onControl("toggle");
+                    notifyState("paused");
                 }
 
                 @Override
                 public void onSkipToNext() {
-                    if (listener != null) listener.onControl("next");
+                    handleSkip(1);
                 }
 
                 @Override
                 public void onSkipToPrevious() {
-                    if (listener != null) listener.onControl("prev");
+                    handleSkip(-1);
                 }
 
                 @Override
                 public void onSeekTo(long pos) {
                     try {
-                        if (mediaPlayer != null) {
+                        if (prepared && mediaPlayer != null) {
                             mediaPlayer.seekTo((int) Math.max(0, pos));
                             updateMediaSessionState();
                             showForegroundNotif();
@@ -214,6 +271,7 @@ public class MusicService extends Service {
                 @Override
                 public void onStop() {
                     pausePlayback();
+                    notifyState("paused");
                 }
             });
             mediaSession.setActive(true);
@@ -222,7 +280,7 @@ public class MusicService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || intent.getAction() == null) return START_STICKY;
+        if (intent == null || intent.getAction() == null) return START_NOT_STICKY;
         String action = intent.getAction();
 
         if (ACTION_PLAY.equals(action)) {
@@ -233,6 +291,7 @@ public class MusicService extends Service {
             if (title != null && !title.isEmpty()) currentTitle = title;
             if (artist != null && !artist.isEmpty()) currentArtist = artist;
             if (path != null && !path.isEmpty()) {
+                syncQueueIndex(path);
                 playFile(path, startSec);
             }
         } else if (ACTION_PAUSE.equals(action)) {
@@ -240,20 +299,21 @@ public class MusicService extends Service {
         } else if (ACTION_RESUME.equals(action)) {
             resumePlayback();
         } else if (ACTION_TOGGLE.equals(action)) {
-            if (isCurrentlyPlaying()) {
+            if (isCurrentlyPlaying() || playWhenReady) {
                 pausePlayback();
+                notifyState("paused");
             } else {
                 resumePlayback();
+                notifyState("playing");
             }
-            if (listener != null) listener.onControl("toggle");
         } else if (ACTION_NEXT.equals(action)) {
-            if (listener != null) listener.onControl("next");
+            handleSkip(1);
         } else if (ACTION_PREV.equals(action)) {
-            if (listener != null) listener.onControl("prev");
+            handleSkip(-1);
         } else if (ACTION_SEEK.equals(action)) {
             int sec = intent.getIntExtra("sec", 0);
             try {
-                if (mediaPlayer != null) {
+                if (prepared && mediaPlayer != null) {
                     mediaPlayer.seekTo(Math.max(0, sec * 1000));
                     updateMediaSessionState();
                     showForegroundNotif();
@@ -262,7 +322,7 @@ public class MusicService extends Service {
         } else if (ACTION_MUTE.equals(action)) {
             isMuted = intent.getBooleanExtra("muted", false);
             try {
-                if (mediaPlayer != null) {
+                if (prepared && mediaPlayer != null) {
                     float vol = isMuted ? 0.0f : 1.0f;
                     mediaPlayer.setVolume(vol, vol);
                 }
@@ -273,11 +333,60 @@ public class MusicService extends Service {
                 currentEqPreset = preset;
                 applyHardwareEq();
             }
+        } else if (ACTION_SET_QUEUE.equals(action)) {
+            String qJson = intent.getStringExtra("queueJson");
+            int idx = intent.getIntExtra("currentIndex", -1);
+            loadNativeQueue(qJson, idx);
         } else if (ACTION_STOP.equals(action)) {
             stopSelfAndPlayer();
         }
 
-        return START_STICKY;
+        return START_NOT_STICKY;
+    }
+
+    private void loadNativeQueue(String qJson, int idx) {
+        if (qJson == null || qJson.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(qJson);
+            int n = arr.length();
+            String[] paths = new String[n];
+            String[] titles = new String[n];
+            String[] artists = new String[n];
+            for (int i = 0; i < n; i++) {
+                JSONObject o = arr.optJSONObject(i);
+                paths[i] = o != null ? o.optString("path", "") : "";
+                titles[i] = o != null ? o.optString("title", "ClayHub Music") : "ClayHub Music";
+                artists[i] = o != null ? o.optString("artist", "Offline Library") : "Offline Library";
+            }
+            queuePaths = paths;
+            queueTitles = titles;
+            queueArtists = artists;
+            queueIndex = (idx >= 0 && idx < n) ? idx : 0;
+        } catch (Exception ignored) {}
+    }
+
+    private void syncQueueIndex(String path) {
+        if (queuePaths == null || path == null) return;
+        for (int i = 0; i < queuePaths.length; i++) {
+            if (path.equals(queuePaths[i])) {
+                queueIndex = i;
+                return;
+            }
+        }
+    }
+
+    private void loadAlbumArtAsync(final String targetPath) {
+        currentArtBitmap = createFallbackArtwork();
+        artExecutor.execute(() -> {
+            Bitmap bmp = extractAlbumArt(targetPath);
+            mainHandler.post(() -> {
+                if (targetPath != null && targetPath.equals(currentPath)) {
+                    currentArtBitmap = bmp;
+                    updateMediaSessionMetadata();
+                    showForegroundNotif();
+                }
+            });
+        });
     }
 
     private Bitmap extractAlbumArt(String path) {
@@ -378,6 +487,9 @@ public class MusicService extends Service {
     private void playFile(String path, int startSec) {
         try {
             if (mediaPlayer != null && path.equals(currentPath)) {
+                playWhenReady = true;
+                resumeOnGain = false;
+                if (!prepared) return;
                 requestPlaybackAudioFocus();
                 if (startSec > 0) mediaPlayer.seekTo(startSec * 1000);
                 mediaPlayer.start();
@@ -388,7 +500,11 @@ public class MusicService extends Service {
             }
             releasePlayer();
             currentPath = path;
-            currentArtBitmap = extractAlbumArt(path);
+            playWhenReady = true;
+            resumeOnGain = false;
+            prepared = false;
+            loadAlbumArtAsync(path);
+
             mediaPlayer = new MediaPlayer();
             mediaPlayer.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
             mediaPlayer.setAudioAttributes(
@@ -399,30 +515,54 @@ public class MusicService extends Service {
             );
             mediaPlayer.setDataSource(path);
             mediaPlayer.setOnPreparedListener(mp -> {
-                requestPlaybackAudioFocus();
+                prepared = true;
                 float vol = isMuted ? 0.0f : 1.0f;
                 mp.setVolume(vol, vol);
                 if (startSec > 0) mp.seekTo(startSec * 1000);
-                mp.start();
+                if (playWhenReady) {
+                    requestPlaybackAudioFocus();
+                    mp.start();
+                }
                 applyHardwareEq();
                 updateMediaSessionMetadata();
                 updateMediaSessionState();
                 showForegroundNotif();
             });
             mediaPlayer.setOnCompletionListener(mp -> {
-                if (listener != null) listener.onControl("ended");
+                playWhenReady = false;
+                if (listener != null) {
+                    listener.onControl("ended");
+                } else {
+                    handleSkip(1);
+                }
             });
-            mediaPlayer.setOnErrorListener((mp, what, extra) -> true);
+            mediaPlayer.setOnErrorListener((mp, what, extra) -> {
+                playWhenReady = false;
+                resumeOnGain = false;
+                releasePlayer();
+                currentPath = "";
+                updateMediaSessionState();
+                showForegroundNotif();
+                notifyState("error");
+                return true;
+            });
             mediaPlayer.prepareAsync();
             updateMediaSessionMetadata();
             updateMediaSessionState();
             showForegroundNotif();
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            playWhenReady = false;
+            releasePlayer();
+            currentPath = "";
+            notifyState("error");
+        }
     }
 
     private void pausePlayback() {
+        playWhenReady = false;
+        resumeOnGain = false;
         try {
-            if (mediaPlayer != null && mediaPlayer.isPlaying()) {
+            if (prepared && mediaPlayer != null && mediaPlayer.isPlaying()) {
                 mediaPlayer.pause();
             }
             updateMediaSessionState();
@@ -431,6 +571,8 @@ public class MusicService extends Service {
     }
 
     private void resumePlayback() {
+        playWhenReady = true;
+        if (!prepared) return;
         try {
             if (mediaPlayer != null && !mediaPlayer.isPlaying()) {
                 requestPlaybackAudioFocus();
@@ -452,7 +594,7 @@ public class MusicService extends Service {
 
     private void applyHardwareEq() {
         try {
-            if (mediaPlayer == null) return;
+            if (!prepared || mediaPlayer == null) return;
             int sessionId = mediaPlayer.getAudioSessionId();
             if (sessionId <= 0) return;
             if (equalizer == null) {
@@ -503,6 +645,7 @@ public class MusicService extends Service {
     }
 
     private void releasePlayer() {
+        prepared = false;
         releaseAudioEffects();
         try {
             if (mediaPlayer != null) {
@@ -517,6 +660,8 @@ public class MusicService extends Service {
     }
 
     private void stopSelfAndPlayer() {
+        playWhenReady = false;
+        resumeOnGain = false;
         releasePlayer();
         stopForeground(true);
         stopSelf();
@@ -552,7 +697,7 @@ public class MusicService extends Service {
                 this, 0, openApp, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
 
-            boolean playing = isCurrentlyPlaying();
+            boolean playing = isCurrentlyPlaying() || playWhenReady;
             Notification.Builder b = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
@@ -604,6 +749,7 @@ public class MusicService extends Service {
 
     @Override
     public void onDestroy() {
+        artExecutor.shutdownNow();
         if (noisyReceiverRegistered) {
             try { unregisterReceiver(noisyReceiver); } catch (Exception ignored) {}
             noisyReceiverRegistered = false;

@@ -310,6 +310,20 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         }
 
         @JavascriptInterface
+        public void setNativeQueueJson(String queueJson, int currentIndex) {
+            if (queueJson == null || queueJson.isEmpty()) return;
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(ctx, MusicService.class);
+                    i.setAction(MusicService.ACTION_SET_QUEUE);
+                    i.putExtra("queueJson", queueJson);
+                    i.putExtra("currentIndex", currentIndex);
+                    ctx.startService(i);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
         public void setNativeEqPreset(String preset) {
             runOnUiThread(() -> {
                 try {
