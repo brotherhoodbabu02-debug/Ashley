@@ -1366,17 +1366,53 @@
 
     function togglePlayPause() { playMedia(state.currentTrackId); }
 
+    let sleepTimerHandle = null;
+    function scheduleSleepTimer(mins) {
+      if (sleepTimerHandle) { clearTimeout(sleepTimerHandle); sleepTimerHandle = null; }
+      if (mins > 0) {
+        sleepTimerHandle = setTimeout(() => {
+          state.sleepTimerMin = 0;
+          if (state.isPlaying) {
+            state.isPlaying = false;
+            stopAudioEngine();
+            updateMiniPlayer();
+            renderNowPlayingSheet();
+            renderView();
+          }
+          showToast('🌙 Sleep timer finished — music paused');
+        }, mins * 60 * 1000);
+      }
+    }
+
+    function seekCurrentSongBy(deltaSec) {
+      const cur = getCurrentMedia();
+      if (!cur) return;
+      const maxDur = Number(cur.durationSec || 180);
+      state.progressSec = Math.max(0, Math.min(maxDur, Math.floor((state.progressSec || 0) + deltaSec)));
+      const ra = document.getElementById('realAudioEl');
+      if (cur.rawPath && window.ClayNative && window.ClayNative.seekNativeAudio) {
+        try { window.ClayNative.seekNativeAudio(state.progressSec); } catch (e) {}
+      } else if (ra && cur.blobUrl) {
+        ra.currentTime = state.progressSec;
+      }
+      updatePlayerProgressUI();
+    }
+
     function playNextTrack() {
       if (state.repeatMode === 'one') {
         state.progressSec = 0;
+        state.isPlaying = true;
         startAudioEngine();
         updateMiniPlayer();
+        renderNowPlayingSheet();
         return;
       }
       const idx = TRACKS.findIndex(t => t.id === state.currentTrackId);
-      const next = state.shuffleOn
-        ? TRACKS[Math.floor(Math.random() * TRACKS.length)]
-        : TRACKS[(idx + 1) % TRACKS.length];
+      let nextIdx = (idx + 1) % TRACKS.length;
+      if (state.shuffleOn && TRACKS.length > 1) {
+        do { nextIdx = Math.floor(Math.random() * TRACKS.length); } while (nextIdx === idx);
+      }
+      const next = TRACKS[nextIdx];
       state.currentTrackId = next.id;
       state.progressSec = 0;
       state.songsPlayed += 1;
@@ -1519,15 +1555,28 @@
 
             <!-- Exact Spotify Transport Row -->
             <div class="flex items-center justify-between pt-1">
-              <button id="npShuffleBtn" type="button" class="w-10 h-10 flex items-center justify-center cursor-pointer ${state.shuffleOn ? 'text-[#f79d79]' : 'text-white/70 hover:text-white'}" title="Shuffle">${UI_ICONS.shuffle('w-5 h-5')}</button>
+              <button id="npShuffleBtn" type="button" class="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer ${state.shuffleOn ? 'bg-[#f28a63]/25 text-[#f79d79]' : 'text-white/70 hover:text-white'}" title="Shuffle">${UI_ICONS.shuffle('w-5 h-5')}</button>
               <button id="npPrevBtn" type="button" class="w-11 h-11 flex items-center justify-center text-white hover:scale-105 cursor-pointer" title="Previous">${UI_ICONS.prev('w-6 h-6')}</button>
               <button id="npPlayPauseBtn" type="button" class="w-16 h-16 rounded-full bg-white text-black hover:scale-105 active:scale-95 shadow-xl flex items-center justify-center cursor-pointer transition-transform" title="Play / Pause">
                 ${state.isPlaying ? UI_ICONS.pause('w-7 h-7') : UI_ICONS.play('w-7 h-7')}
               </button>
               <button id="npNextBtn" type="button" class="w-11 h-11 flex items-center justify-center text-white hover:scale-105 cursor-pointer" title="Next">${UI_ICONS.next('w-6 h-6')}</button>
-              <button id="npRepeatBtn" type="button" class="w-10 h-10 flex items-center justify-center relative cursor-pointer ${state.repeatMode !== 'off' ? 'text-[#f79d79]' : 'text-white/70 hover:text-white'}" title="Repeat">
+              <button id="npRepeatBtn" type="button" class="w-10 h-10 rounded-full flex items-center justify-center relative cursor-pointer ${state.repeatMode !== 'off' ? 'bg-[#f28a63]/25 text-[#f79d79]' : 'text-white/70 hover:text-white'}" title="Repeat">
                 ${UI_ICONS.repeat('w-5 h-5')}
                 ${state.repeatMode === 'one' ? '<span class="absolute text-[9px] font-black -top-0.5 right-0.5">1</span>' : ''}
+              </button>
+            </div>
+
+            <!-- Secondary Quick Controls (-10s, Mute, +10s) -->
+            <div class="flex items-center justify-center gap-3">
+              <button id="npBack10Btn" type="button" class="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-extrabold cursor-pointer inline-flex items-center gap-1" title="Rewind 10 seconds">
+                ${UI_ICONS.rewind('w-3.5 h-3.5')}<span>-10s</span>
+              </button>
+              <button id="npMuteBtn" type="button" class="px-3.5 py-1.5 rounded-full ${state.isMuted ? 'bg-[#f28a63] text-white' : 'bg-white/10 hover:bg-white/20 text-white'} text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5" title="Mute / Unmute">
+                ${state.isMuted ? UI_ICONS.volumeOff('w-3.5 h-3.5') : UI_ICONS.volumeOn('w-3.5 h-3.5')}<span>${state.isMuted ? 'Muted' : 'Sound'}</span>
+              </button>
+              <button id="npFwd10Btn" type="button" class="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-extrabold cursor-pointer inline-flex items-center gap-1" title="Forward 10 seconds">
+                <span>+10s</span>${UI_ICONS.forward('w-3.5 h-3.5')}
               </button>
             </div>
 
@@ -1560,9 +1609,22 @@
         showToast(state.repeatMode === 'one' ? '🔂 Repeat One' : state.repeatMode === 'all' ? '🔁 Repeat All' : 'Repeat OFF');
         renderNowPlayingSheet();
       });
+      document.getElementById('npBack10Btn').addEventListener('click', () => seekCurrentSongBy(-10));
+      document.getElementById('npFwd10Btn').addEventListener('click', () => seekCurrentSongBy(10));
+      document.getElementById('npMuteBtn').addEventListener('click', () => {
+        state.isMuted = !state.isMuted;
+        const ra = document.getElementById('realAudioEl');
+        if (ra) ra.muted = state.isMuted;
+        if (window.ClayNative && window.ClayNative.setNativeAudioMuted) {
+          try { window.ClayNative.setNativeAudioMuted(state.isMuted); } catch (e) {}
+        }
+        showToast(state.isMuted ? '🔇 Audio Muted' : '🔊 Audio Unmuted');
+        renderNowPlayingSheet();
+      });
       document.getElementById('npSleepBtn').addEventListener('click', () => {
         const opts = [0, 15, 30, 60];
         state.sleepTimerMin = opts[(opts.indexOf(state.sleepTimerMin) + 1) % opts.length];
+        scheduleSleepTimer(state.sleepTimerMin);
         showToast(state.sleepTimerMin ? `🌙 Sleep timer: ${state.sleepTimerMin} mins` : 'Sleep timer OFF');
         renderNowPlayingSheet();
       });
@@ -2534,22 +2596,17 @@
       const isCur = state.currentTrackId === t.id;
       const playing = isCur && state.isPlaying;
       return `
-        <div class="flex items-center gap-3 p-2.5 rounded-2xl transition-colors ${isCur ? 'clay-peach' : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.05]'}">
-          <button type="button" data-play="${t.id}" class="w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center text-lg shadow-sm cursor-pointer overflow-hidden" style="background:${t.grad};">
+        <div class="flex items-center gap-2.5 px-2 py-2 rounded-2xl transition-colors ${isCur ? 'clay-peach' : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.05]'}">
+          <button type="button" data-play="${t.id}" class="relative w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center text-lg shadow-sm cursor-pointer overflow-hidden" style="background:${t.grad};">
             ${t.artUrl ? `<img src="${t.artUrl}" alt="" class="w-full h-full object-cover" />` : t.emoji}
+            ${isCur ? `<span class="absolute inset-0 bg-black/45 flex items-center justify-center text-white">${playing ? UI_ICONS.pause('w-4 h-4') : UI_ICONS.play('w-4 h-4')}</span>` : ''}
           </button>
-          <button type="button" data-play="${t.id}" class="min-w-0 flex-1 text-left cursor-pointer">
-            <div class="flex items-center gap-1.5">
-              <span class="font-extrabold text-sm truncate ${isCur ? 'text-[#d9714b] dark:text-[#f79d79]' : ''}">${t.title}</span>
-              ${t.format ? `<span class="text-[9px] font-black px-1.5 py-0.5 rounded-md bg-black/10 dark:bg-white/10 shrink-0">${t.format}</span>` : ''}
-            </div>
-            <div class="text-xs text-muted font-semibold truncate">${t.artist.split('•')[0].trim()} • ${t.album || 'Single'} ${t.size ? '• ' + t.size : ''}</div>
+          <button type="button" data-play="${t.id}" class="min-w-0 flex-1 text-left cursor-pointer pr-1">
+            <div class="font-extrabold text-[13.5px] leading-snug line-clamp-2 ${isCur ? 'text-[#d9714b] dark:text-[#f79d79]' : ''}">${t.title}</div>
+            <div class="text-[11px] text-muted font-semibold truncate mt-0.5">${t.artist.split('•')[0].trim()}${t.duration ? ' • ' + t.duration : ''}</div>
           </button>
-          <button type="button" data-fav="${t.id}" class="w-8 h-8 rounded-full flex items-center justify-center text-sm cursor-pointer hover:scale-110 transition-transform" title="Favorite">
+          <button type="button" data-fav="${t.id}" class="w-8 h-8 rounded-full shrink-0 flex items-center justify-center text-sm cursor-pointer hover:scale-110 transition-transform" title="Favorite">
             ${t.fav ? '❤️' : '🤍'}
-          </button>
-          <button type="button" data-play="${t.id}" class="clay-pill w-9 h-9 flex items-center justify-center cursor-pointer ${playing ? 'clay-btn-coral text-white' : 'text-[#4a3f3a] dark:text-white'}">
-            ${playing ? UI_ICONS.pause('w-4 h-4') : UI_ICONS.play('w-4 h-4')}
           </button>
         </div>
       `;
@@ -2676,12 +2733,25 @@
           </section>
 
           <!-- ALL TRACKS (MERGED DIRECTLY UNDER OVERVIEW) -->
-          <section id="overviewAllTracks" class="space-y-2 pt-1">
-            <div class="flex items-center justify-between px-0.5">
+          <section id="overviewAllTracks" class="space-y-2.5 pt-1">
+            <div class="flex items-center justify-between gap-2 px-0.5">
               <h3 class="font-extrabold text-[15px] tracking-tight">All Tracks (${TRACKS.length})</h3>
-              <button id="shuffleVibeBtn" type="button" class="clay-pill px-3 py-1 text-xs font-extrabold cursor-pointer">🔀 Shuffle All</button>
+              <button id="playAllTracksBtn" type="button" class="clay-btn clay-btn-coral px-3 py-1 text-[11px] font-extrabold cursor-pointer inline-flex items-center gap-1">
+                ${UI_ICONS.play('w-3 h-3')}<span>Play All</span>
+              </button>
             </div>
-            <div class="space-y-1.5">
+            <div class="flex items-center gap-2 overflow-x-auto pb-0.5">
+              <button id="shuffleVibeBtn" type="button" class="px-3 py-1.5 rounded-full text-[11px] font-extrabold shrink-0 cursor-pointer inline-flex items-center gap-1.5 transition-all ${state.shuffleOn ? 'clay-btn clay-btn-teal' : 'clay-pill'}">
+                ${UI_ICONS.shuffle('w-3.5 h-3.5')}<span>Shuffle ${state.shuffleOn ? 'ON' : 'OFF'}</span>
+              </button>
+              <button id="overviewRepeatBtn" type="button" class="px-3 py-1.5 rounded-full text-[11px] font-extrabold shrink-0 cursor-pointer inline-flex items-center gap-1.5 transition-all ${state.repeatMode !== 'off' ? 'clay-btn clay-btn-teal' : 'clay-pill'}">
+                ${UI_ICONS.repeat('w-3.5 h-3.5')}<span>${state.repeatMode === 'one' ? 'Repeat 1' : state.repeatMode === 'all' ? 'Repeat All' : 'Repeat OFF'}</span>
+              </button>
+              <button id="overviewOpenPlayerBtn" type="button" class="clay-pill px-3 py-1.5 rounded-full text-[11px] font-extrabold shrink-0 cursor-pointer inline-flex items-center gap-1">
+                <span>🎛️ Full Player</span>
+              </button>
+            </div>
+            <div class="space-y-1">
               ${TRACKS.map((t, i) => renderOtoTrackRow(t, i)).join('')}
             </div>
           </section>
@@ -3491,8 +3561,37 @@
       if (resetGenreBtn) resetGenreBtn.addEventListener('click', () => { state.selectedCategory = null; renderView(); });
       const openFullMusicBtn = document.getElementById('openFullMusicBtn');
       if (openFullMusicBtn) openFullMusicBtn.addEventListener('click', () => { state.nowPlayingOpen = true; renderNowPlayingSheet(); });
+      const playAllTracksBtn = document.getElementById('playAllTracksBtn');
+      if (playAllTracksBtn) playAllTracksBtn.addEventListener('click', () => {
+        if (!TRACKS.length) return;
+        state.shuffleOn = false;
+        state.isPlaying = false;
+        playMedia(TRACKS[0].id);
+      });
       const shuffleVibeBtn = document.getElementById('shuffleVibeBtn');
-      if (shuffleVibeBtn) shuffleVibeBtn.addEventListener('click', () => { const rand = TRACKS[Math.floor(Math.random() * TRACKS.length)]; state.isPlaying = false; playMedia(rand.id); showToast(`🎲 Playing "${rand.title}"`); });
+      if (shuffleVibeBtn) shuffleVibeBtn.addEventListener('click', () => {
+        state.shuffleOn = !state.shuffleOn;
+        showToast(state.shuffleOn ? '🔀 Shuffle ON' : 'Shuffle OFF');
+        if (state.shuffleOn && TRACKS.length) {
+          const rand = TRACKS[Math.floor(Math.random() * TRACKS.length)];
+          state.isPlaying = false;
+          playMedia(rand.id);
+        } else {
+          renderView();
+        }
+      });
+      const overviewRepeatBtn = document.getElementById('overviewRepeatBtn');
+      if (overviewRepeatBtn) overviewRepeatBtn.addEventListener('click', () => {
+        const modes = ['off', 'all', 'one'];
+        state.repeatMode = modes[(modes.indexOf(state.repeatMode) + 1) % modes.length];
+        showToast(state.repeatMode === 'one' ? '🔂 Repeat One' : state.repeatMode === 'all' ? '🔁 Repeat All' : 'Repeat OFF');
+        renderView();
+      });
+      const overviewOpenPlayerBtn = document.getElementById('overviewOpenPlayerBtn');
+      if (overviewOpenPlayerBtn) overviewOpenPlayerBtn.addEventListener('click', () => {
+        state.nowPlayingOpen = true;
+        renderNowPlayingSheet();
+      });
 
       const playDailyMixBtn = document.getElementById('playDailyMixBtn');
       if (playDailyMixBtn) {
@@ -4441,11 +4540,16 @@
             mList.forEach((t, idx) => {
               const durSec = Math.max(10, Math.round((Number(t.durationMs) || 180000) / 1000));
               const fileUrl = encodeNativeFileUrl(t.path);
+              const cleanMeta = (txt, fallback) => {
+                let c = String(txt || '').replace(/(::|-)?\s*(www\.)?(sensongsmp3|isongs|naasongs|masstamilan|pagalworld|djpunjab|mrjatt|songspk)[\w.\-]*/ig, '');
+                c = c.replace(/\[(?:iSongs\.info|SenSongsMp3\.Co|320\s*Kbps|128\s*Kbps)\]/ig, '').replace(/[\s\-:]+$/, '').trim();
+                return c || fallback;
+              };
               TRACKS.push({
                 id: 'nat_m_' + idx,
-                album: t.album || 'Phone Music',
-                title: t.title || 'Unknown Track',
-                artist: t.artist || 'Unknown Artist',
+                album: cleanMeta(t.album, 'Phone Music'),
+                title: cleanMeta(t.title, 'Unknown Track'),
+                artist: cleanMeta(t.artist, 'Unknown Artist'),
                 genre: 'Offline',
                 folder: t.folder || 'Music',
                 format: (t.path && t.path.toLowerCase().endsWith('.flac')) ? 'FLAC' : 'MP3',
