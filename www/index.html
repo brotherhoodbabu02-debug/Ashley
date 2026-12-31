@@ -549,7 +549,7 @@
       selectedArtist: null,
       selectedFolder: null,
       videoFolderFilter: 'All',
-      videoBrowseMode: 'all',
+      videoBrowseMode: 'folders',
       activityFilter: 'All',
       activityDay: 'Today',
       activityCustomizeOpen: false,
@@ -1007,9 +1007,11 @@
         }
 
         // 2. Native Android zero-CORS IMDb + iTunes vertical theatrical poster search (works for 2024-2026 Telugu/Malayalam/Tamil/Hindi/English movies!)
-        if (!found && window.ClayNative && window.ClayNative.fetchMoviePosterJson) {
+        if (!found && window.ClayNative && (window.ClayNative.fetchMoviePosterJsonForce || window.ClayNative.fetchMoviePosterJson)) {
           try {
-            const raw = window.ClayNative.fetchMoviePosterJson(q);
+            const raw = window.ClayNative.fetchMoviePosterJsonForce
+              ? window.ClayNative.fetchMoviePosterJsonForce(q, !silent)
+              : window.ClayNative.fetchMoviePosterJson(q);
             const parsed = JSON.parse(raw || '{}');
             if (parsed && parsed.poster) {
               found = {
@@ -1034,7 +1036,7 @@
                   poster: hit.artworkUrl100.replace(/100x100bb/i, '600x900bb'),
                   title: hit.trackName || q,
                   year: hit.releaseDate ? Number(hit.releaseDate.slice(0, 4)) : videoObj.year,
-                  rating: videoObj.rating || 7.8
+                  rating: videoObj.rating || null
                 };
               }
             }
@@ -1043,6 +1045,7 @@
 
         if (found && found.poster) {
           videoObj.poster = found.poster;
+          videoObj.isMovie = true;
           if (found.year) videoObj.year = found.year;
           if (found.rating) videoObj.rating = found.rating;
           saveMoviePosterOverride(cacheKey, found);
@@ -1060,7 +1063,7 @@
       }
     }
     async function fetchAllMoviePosters(silent = false) {
-      const candidates = VIDEOS.filter(v => !isCameraOrClipName(v.title));
+      const candidates = VIDEOS.filter(v => v.isMovie && !isCameraOrClipName(v.title));
       if (!silent) showToast('🎬 Fetching official HD posters for ' + candidates.length + ' movies...');
       let updated = 0;
       const saved = loadSavedMoviePosters();
@@ -1953,10 +1956,10 @@
     function cleanMovieFilename(filename) {
       let name = String(filename || '').replace(/\.[^/.]+$/, '');
       const yearMatch = name.match(/(19\d{2}|20\d{2})/);
-      const year = yearMatch ? Number(yearMatch[1]) : 2026;
+      const year = yearMatch ? Number(yearMatch[1]) : null;
       name = name
-        .replace(/^(\[[^\]]*\]|\([^)]*\)|www[.\s_-]*[a-z0-9_-]+[.\s_-]*(com|net|org|in|co|to|cc|tv|me|xyz|company|pro|vip|info|club|live|site|online|fun|mov|pw|ws|bz|vc|cx|is|la|st|sh|app|dev|io)?[\s._-]*)+/i, '')
-        .replace(/\b(5movierulz|movierulz|1tamilmv|tamilmv|tamilrockers|tamilblasters|ibomma|bappam|filmyzilla|vegamovies|hdhub4u|katmoviehd|mkvcinemas|bollyflix|pagalworld|masstamilan|naasongs|sensongs)\b[\s._-]*(com|net|org|company|vip|pro|in|to|tv|cc)?/ig, '')
+        .replace(/^(\[[^\]]*\]|\([^)]*\)|www[.\s_-]*[a-z0-9_-]+[.\s_-]*(company|online|info|club|live|site|com|net|org|pro|vip|fun|mov|xyz|app|dev|in|co|to|cc|tv|me|pw|ws|bz|vc|cx|is|la|st|sh|io)?[\s._-]*)+/i, '')
+        .replace(/\b(5movierulz|movierulz|1tamilmv|tamilmv|tamilrockers|tamilblasters|ibomma|bappam|filmyzilla|vegamovies|hdhub4u|katmoviehd|mkvcinemas|bollyflix|pagalworld|masstamilan|naasongs|sensongs)\b[\s._-]*(company|online|com|net|org|vip|pro|in|to|tv|cc)?/ig, '')
         .replace(/[._-]+/g, ' ')
         .replace(/\b(480p|720p|1080p|2160p|4k|hdrip|web-dl|webdl|bluray|brrip|x264|x265|hevc|10bit|aac|ddp5|atmos|telugu|hindi|tamil|english|dual|audio|esub|hq|cam|dvdrip|truehd|hdts|predvd)\b.*/i, '')
         .replace(/[\(\[\{]?\s*(19\d{2}|20\d{2}).*/, '')
@@ -2115,10 +2118,12 @@
                 ${cur.year || 2026} &nbsp;|&nbsp; ${cur.genreTag || cur.category} &nbsp;|&nbsp; ${cur.duration}
               </div>
 
-              <div class="flex items-center justify-center gap-2 mt-2.5">
-                <div class="text-xl tracking-wider leading-none">${renderStars(cur.stars || 4)}</div>
-                <span class="text-xs font-black bg-white/15 backdrop-blur-sm px-2.5 py-0.5 rounded-full">★ ${cur.rating || '8.8'}</span>
-              </div>
+              ${cur.rating ? `
+                <div class="flex items-center justify-center gap-2 mt-2.5">
+                  <div class="text-xl tracking-wider leading-none">${renderStars(cur.stars || 4)}</div>
+                  <span class="text-xs font-black bg-white/15 backdrop-blur-sm px-2.5 py-0.5 rounded-full">★ ${cur.rating}</span>
+                </div>
+              ` : ''}
 
               <div class="mt-6 flex flex-col items-center gap-2.5">
                 <button id="detailBigPlayBtn" type="button" class="w-[74px] h-[74px] rounded-full bg-white/25 hover:bg-white/35 border-2 border-white/55 backdrop-blur-md flex items-center justify-center text-white shadow-2xl transition-transform hover:scale-105 active:scale-95 cursor-pointer" title="Play Movie">
@@ -2126,8 +2131,8 @@
                 </button>
                 ${cur.rawPath ? `
                   <div class="flex flex-wrap items-center justify-center gap-2">
-                    <button id="detailExternalPlayBtn" type="button" class="px-4 py-1.5 rounded-full ${isBigOrExternalVideo(cur) ? 'bg-[#f28a63] text-white shadow-lg' : 'bg-white/15 hover:bg-white/25 text-white'} backdrop-blur-md text-xs font-extrabold cursor-pointer">
-                      🎬 ${isBigOrExternalVideo(cur) ? 'Play Big Movie in VLC / Phone Player' : 'Open in VLC / Phone Player'}
+                    <button id="detailExternalPlayBtn" type="button" class="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white/90 backdrop-blur-md text-[11px] font-bold cursor-pointer">
+                      ↗ External Player
                     </button>
                   </div>
                 ` : ''}
@@ -2274,11 +2279,11 @@
         <!-- TOP MODE SWITCHER (ALL MOVIES / FOLDERS) + ADD FILE -->
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <button type="button" data-vbrowse="all" class="px-4 py-2 rounded-2xl text-xs font-extrabold cursor-pointer transition-all ${state.videoBrowseMode === 'all' ? 'clay-btn clay-btn-teal' : 'clay-pill'}">
-              🎬 All Videos
-            </button>
             <button type="button" data-vbrowse="folders" class="px-4 py-2 rounded-2xl text-xs font-extrabold cursor-pointer transition-all ${state.videoBrowseMode === 'folders' ? 'clay-btn clay-btn-teal' : 'clay-pill'}">
               📁 Folders (${folderGroups.length})
+            </button>
+            <button type="button" data-vbrowse="all" class="px-4 py-2 rounded-2xl text-xs font-extrabold cursor-pointer transition-all ${state.videoBrowseMode === 'all' ? 'clay-btn clay-btn-teal' : 'clay-pill'}">
+              🎬 All Videos
             </button>
           </div>
           <label class="clay-btn clay-btn-coral px-3.5 py-2 text-xs font-extrabold cursor-pointer inline-flex items-center gap-1 shrink-0">
@@ -2340,12 +2345,14 @@
                   ` : `
                     <div class="w-full h-full flex items-center justify-center text-5xl" style="background: linear-gradient(160deg, ${v.palette[0]}, ${v.deepBg || v.palette[2]});">${v.emoji}</div>
                   `}
-                  <span class="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-xl bg-[#182235]/90 backdrop-blur-sm text-[11px] font-black text-white inline-flex items-center gap-1 shadow-md">
-                    <span class="text-[#facc15]">★</span> ${v.rating || '7.8'}
-                  </span>
+                  ${v.rating ? `
+                    <span class="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-xl bg-[#182235]/90 backdrop-blur-sm text-[11px] font-black text-white inline-flex items-center gap-1 shadow-md">
+                      <span class="text-[#facc15]">★</span> ${v.rating}
+                    </span>
+                  ` : ''}
                 </div>
                 <div class="px-3 py-2.5 flex-1">
-                  <div class="font-black text-[13.5px] sm:text-sm leading-snug line-clamp-2">${v.title}${v.year ? ' (' + v.year + ')' : ''}</div>
+                  <div class="font-black text-[13.5px] sm:text-sm leading-snug line-clamp-2">${v.title}${v.isMovie && v.year ? ' (' + v.year + ')' : ''}</div>
                   <div class="flex items-center justify-between text-[10.5px] font-bold text-muted mt-1">
                     <span class="truncate">${v.size || v.quality || 'Offline'}</span>
                     <span class="shrink-0 ml-1">${v.duration || ''}</span>
@@ -3699,8 +3706,12 @@
       if (detailBigPlayBtn) {
         detailBigPlayBtn.addEventListener('click', () => {
           const cur = VIDEOS.find(v => v.id === state.currentVideoId);
-          if (cur && isBigOrExternalVideo(cur) && window.ClayNative && (window.ClayNative.openVideoExternalById || window.ClayNative.openVideoExternal)) {
-            openVideoExternally(cur);
+          // Play ALL real phone videos (including 3.5GB+ full movies & MKV) right inside ClayHub's built-in Native HD ExoPlayer!
+          if (cur && (cur.rawPath || cur.mediaId) && window.ClayNative && window.ClayNative.playNativeVideoInApp) {
+            if (state.isPlaying) { state.isPlaying = false; stopAudioEngine(); updateMiniPlayer(); }
+            state.videosWatched += 1;
+            logActivity('Video', '🎬', `Watched ${cur.title}`);
+            window.ClayNative.playNativeVideoInApp(Number(cur.mediaId || 0), cur.rawPath || '', cur.title || 'ClayHub Cinema');
             return;
           }
           state.videoViewMode = 'player';
@@ -4409,10 +4420,11 @@
                 channel: folderName + ' Folder',
                 category: folderName,
                 folder: folderName,
-                year: cleaned.year || 2026,
-                rating: 8.2,
+                isMovie: (durSec >= 1200 || (parseFloat(v.sizeMb || '0') || 0) >= 250 || !!diskPoster) && !/^(camera|dcim|whatsapp|screenrecorder|screenshots|snapchat|instagram|status)/i.test(folderName),
+                year: cleaned.year || null,
+                rating: (cachedMov && cachedMov.rating) ? cachedMov.rating : null,
                 stars: 4,
-                genreTag: 'Offline Video',
+                genreTag: (durSec >= 1200 || (parseFloat(v.sizeMb || '0') || 0) >= 250) ? 'Offline Movie' : 'Offline Video',
                 quality: v.sizeMb ? (v.sizeMb + ' MB') : 'HD MP4',
                 size: v.sizeMb ? (v.sizeMb + ' MB') : 'Offline',
                 duration: formatSecToClock(durSec),
