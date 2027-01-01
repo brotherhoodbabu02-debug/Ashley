@@ -15,7 +15,10 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Shader;
+import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -154,6 +157,18 @@ public class MusicService extends Service {
 
     public static String getCurrentPath() {
         return currentPath;
+    }
+
+    public static String getCurrentTitle() {
+        return currentTitle;
+    }
+
+    public static String getCurrentArtist() {
+        return currentArtist;
+    }
+
+    public static Bitmap getCurrentArtBitmap() {
+        return currentArtBitmap;
     }
 
     @Override
@@ -683,6 +698,73 @@ public class MusicService extends Service {
         return PendingIntent.getService(this, reqCode, i, flags);
     }
 
+    private Icon icPrev, icPlay, icPause, icNext;
+
+    private Icon getNotifIcon(String kind) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null;
+        if ("prev".equals(kind) && icPrev != null) return icPrev;
+        if ("play".equals(kind) && icPlay != null) return icPlay;
+        if ("pause".equals(kind) && icPause != null) return icPause;
+        if ("next".equals(kind) && icNext != null) return icNext;
+
+        int sz = 72;
+        Bitmap bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        float cx = sz * 0.5f, cy = sz * 0.5f;
+        float u = (sz * 0.56f) / 20f;
+
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setColor(0xFFFFFFFF);
+        fill.setStyle(Paint.Style.FILL_AND_STROKE);
+        fill.setStrokeJoin(Paint.Join.ROUND);
+        fill.setStrokeCap(Paint.Cap.ROUND);
+        fill.setStrokeWidth(2.4f * u);
+
+        Paint solid = new Paint(Paint.ANTI_ALIAS_FLAG);
+        solid.setColor(0xFFFFFFFF);
+        solid.setStyle(Paint.Style.FILL);
+
+        if ("play".equals(kind)) {
+            Path p = new Path();
+            p.moveTo(cx - 4.2f * u, cy - 5.6f * u);
+            p.lineTo(cx + 5.4f * u, cy);
+            p.lineTo(cx - 4.2f * u, cy + 5.6f * u);
+            p.close();
+            c.drawPath(p, fill);
+        } else if ("pause".equals(kind)) {
+            float bw = 3.2f * u, bh = 12.2f * u, gap = 2.4f * u, r = 1.4f * u;
+            c.drawRoundRect(new RectF(cx - gap * 0.5f - bw, cy - bh * 0.5f, cx - gap * 0.5f, cy + bh * 0.5f), r, r, solid);
+            c.drawRoundRect(new RectF(cx + gap * 0.5f, cy - bh * 0.5f, cx + gap * 0.5f + bw, cy + bh * 0.5f), r, r, solid);
+        } else if ("next".equals(kind)) {
+            fill.setStrokeWidth(2.0f * u);
+            Path p = new Path();
+            p.moveTo(cx - 6.0f * u, cy - 4.8f * u);
+            p.lineTo(cx + 1.8f * u, cy);
+            p.lineTo(cx - 6.0f * u, cy + 4.8f * u);
+            p.close();
+            c.drawPath(p, fill);
+            float barW = 2.1f * u, barH = 11.2f * u, r = 1.05f * u;
+            c.drawRoundRect(new RectF(cx + 4.4f * u, cy - barH * 0.5f, cx + 4.4f * u + barW, cy + barH * 0.5f), r, r, solid);
+        } else if ("prev".equals(kind)) {
+            fill.setStrokeWidth(2.0f * u);
+            float barW = 2.1f * u, barH = 11.2f * u, r = 1.05f * u;
+            c.drawRoundRect(new RectF(cx - 4.4f * u - barW, cy - barH * 0.5f, cx - 4.4f * u, cy + barH * 0.5f), r, r, solid);
+            Path p = new Path();
+            p.moveTo(cx + 6.0f * u, cy - 4.8f * u);
+            p.lineTo(cx - 1.8f * u, cy);
+            p.lineTo(cx + 6.0f * u, cy + 4.8f * u);
+            p.close();
+            c.drawPath(p, fill);
+        }
+
+        Icon icon = Icon.createWithBitmap(bmp);
+        if ("prev".equals(kind)) icPrev = icon;
+        else if ("play".equals(kind)) icPlay = icon;
+        else if ("pause".equals(kind)) icPause = icon;
+        else if ("next".equals(kind)) icNext = icon;
+        return icon;
+    }
+
     private void showForegroundNotif() {
         try {
             Intent openApp = new Intent(this, MainActivity.class);
@@ -705,13 +787,16 @@ public class MusicService extends Service {
                 .setOnlyAlertOnce(true)
                 .setColor(0xFFF28A63)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .addAction(android.R.drawable.ic_media_previous, "Previous", actionIntent(ACTION_PREV, 1))
-                .addAction(
-                    playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
-                    playing ? "Pause" : "Play",
-                    actionIntent(ACTION_TOGGLE, 2)
-                )
-                .addAction(android.R.drawable.ic_media_next, "Next", actionIntent(ACTION_NEXT, 3));
+;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                b.addAction(new Notification.Action.Builder(getNotifIcon("prev"), "Previous", actionIntent(ACTION_PREV, 1)).build())
+                    .addAction(new Notification.Action.Builder(getNotifIcon(playing ? "pause" : "play"), playing ? "Pause" : "Play", actionIntent(ACTION_TOGGLE, 2)).build())
+                    .addAction(new Notification.Action.Builder(getNotifIcon("next"), "Next", actionIntent(ACTION_NEXT, 3)).build());
+            } else {
+                b.addAction(android.R.drawable.ic_media_previous, "Previous", actionIntent(ACTION_PREV, 1))
+                    .addAction(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play, playing ? "Pause" : "Play", actionIntent(ACTION_TOGGLE, 2))
+                    .addAction(android.R.drawable.ic_media_next, "Next", actionIntent(ACTION_NEXT, 3));
+            }
 
             if (currentArtBitmap != null) {
                 b.setLargeIcon(currentArtBitmap);
