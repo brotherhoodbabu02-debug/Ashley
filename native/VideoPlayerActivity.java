@@ -477,13 +477,13 @@ public class VideoPlayerActivity extends AppCompatActivity {
         centerRow.setOrientation(LinearLayout.HORIZONTAL);
         centerRow.setGravity(Gravity.CENTER);
 
-        IconButton rwBtn = new IconButton(this, "rewind", dp(56), false);
+        IconButton rwBtn = new IconButton(this, "rewind", dp(48), false);
         rwBtn.setOnClickListener(v -> seekRelative(-10000L));
         centerRow.addView(rwBtn);
 
-        playPauseBtn = new IconButton(this, "pause", dp(72), false);
-        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(dp(72), dp(72));
-        ppLp.setMargins(dp(38), 0, dp(38), 0);
+        playPauseBtn = new IconButton(this, "pause", dp(56), false);
+        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(dp(56), dp(56));
+        ppLp.setMargins(dp(34), 0, dp(34), 0);
         playPauseBtn.setLayoutParams(ppLp);
         playPauseBtn.setOnClickListener(v -> {
             if (player != null) {
@@ -500,7 +500,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
         });
         centerRow.addView(playPauseBtn);
 
-        IconButton fwBtn = new IconButton(this, "forward", dp(56), false);
+        IconButton fwBtn = new IconButton(this, "forward", dp(48), false);
         fwBtn.setOnClickListener(v -> seekRelative(10000L));
         centerRow.addView(fwBtn);
 
@@ -1359,8 +1359,9 @@ public class VideoPlayerActivity extends AppCompatActivity {
             float h = getHeight();
             float cx = w / 2f;
             float cy = h / 2f;
-            float u = Math.min(w, h) / 24f;
-            strokePaint.setStrokeWidth(Math.max(2f, 2.2f * u));
+            // Cute compact minimalist scale (keeps generous touch target while drawing sleek dainty icons matching reference)
+            float u = (Math.min(w, h) * 0.62f) / 20f;
+            strokePaint.setStrokeWidth(Math.max(1.5f, 1.75f * u));
 
             if ("play".equals(type)) {
                 Path p = new Path();
@@ -1369,7 +1370,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 p.lineTo(cx - 3.5f * u, cy + 5.5f * u);
                 p.close();
                 fillPaint.setStyle(Paint.Style.FILL_AND_STROKE);
-                fillPaint.setStrokeWidth(2.4f * u);
+                fillPaint.setStrokeWidth(1.8f * u);
                 c.drawPath(p, fillPaint);
             } else if ("pause".equals(type)) {
                 fillPaint.setStyle(Paint.Style.FILL);
@@ -1377,7 +1378,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 c.drawRoundRect(new RectF(cx + 1.4f * u, cy - 5.5f * u, cx + 4.6f * u, cy + 5.5f * u), 1.4f * u, 1.4f * u, fillPaint);
             } else if ("rewind".equals(type)) {
                 fillPaint.setStyle(Paint.Style.FILL_AND_STROKE);
-                fillPaint.setStrokeWidth(1.6f * u);
+                fillPaint.setStrokeWidth(1.3f * u);
                 Path p1 = new Path();
                 p1.moveTo(cx - 0.5f * u, cy - 4.2f * u);
                 p1.lineTo(cx - 6.8f * u, cy);
@@ -1392,7 +1393,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 c.drawPath(p2, fillPaint);
             } else if ("forward".equals(type)) {
                 fillPaint.setStyle(Paint.Style.FILL_AND_STROKE);
-                fillPaint.setStrokeWidth(1.6f * u);
+                fillPaint.setStrokeWidth(1.3f * u);
                 Path p1 = new Path();
                 p1.moveTo(cx - 6.2f * u, cy - 4.2f * u);
                 p1.lineTo(cx + 0.1f * u, cy);
@@ -1466,16 +1467,19 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 c.drawLine(cx - 3.6f * u, cy + 1.8f * u, cx - 1.2f * u, cy + 1.8f * u, strokePaint);
                 c.drawLine(cx + 0.4f * u, cy + 1.8f * u, cx + 3.6f * u, cy + 1.8f * u, strokePaint);
             } else if ("settings".equals(type)) {
-                c.drawCircle(cx, cy, 2.3f * u, strokePaint);
-                c.drawCircle(cx, cy, 5.2f * u, strokePaint);
-                for (int i = 0; i < 6; i++) {
-                    double ang = Math.toRadians(i * 60);
-                    float x1 = cx + (float) Math.cos(ang) * 5.2f * u;
-                    float y1 = cy + (float) Math.sin(ang) * 5.2f * u;
-                    float x2 = cx + (float) Math.cos(ang) * 7.0f * u;
-                    float y2 = cy + (float) Math.sin(ang) * 7.0f * u;
-                    c.drawLine(x1, y1, x2, y2, strokePaint);
+                c.drawCircle(cx, cy, 2.1f * u, strokePaint);
+                Path gear = new Path();
+                int steps = 72;
+                for (int i = 0; i <= steps; i++) {
+                    double a = (2.0 * Math.PI * i) / steps;
+                    float r = (5.4f + 0.95f * (float) Math.cos(6.0 * a)) * u;
+                    float gx = cx + (float) Math.cos(a) * r;
+                    float gy = cy + (float) Math.sin(a) * r;
+                    if (i == 0) gear.moveTo(gx, gy);
+                    else gear.lineTo(gx, gy);
                 }
+                gear.close();
+                c.drawPath(gear, strokePaint);
             } else if ("rotate".equals(type)) {
                 c.drawRoundRect(new RectF(cx - 5.8f * u, cy - 3.6f * u, cx + 5.8f * u, cy + 3.6f * u), 2f * u, 2f * u, strokePaint);
                 c.drawCircle(cx + 3.0f * u, cy, 0.9f * u, fillPaint);
