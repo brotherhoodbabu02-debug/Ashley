@@ -31,6 +31,7 @@ import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -105,7 +106,18 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
     private float touchStartX = 0f;
     private float touchStartY = 0f;
-    private int gestureMode = 0; // 0 = none, 1 = brightness, 2 = volume
+    private int gestureMode = 0; // 0 = none, 1 = brightness, 2 = volume, 3 = horizontal seek
+    private boolean isSpeedBoosting = false;
+    private float preBoostSpeed = 1.0f;
+    private long seekStartPos = 0L;
+    private long pendingSeekPos = -1L;
+    private boolean isLoopOn = false;
+    private int sleepTimerMins = 0;
+    private final Runnable sleepTimerTask = () -> {
+        sleepTimerMins = 0;
+        if (player != null && player.isPlaying()) player.pause();
+        showBadge("Sleep Timer: Paused");
+    };
     private float startBrightness = 0.5f;
     private int startVol = 5;
     private int maxVol = 15;
@@ -420,7 +432,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
         LinearLayout.LayoutParams setLp = new LinearLayout.LayoutParams(dp(40), dp(40));
         setLp.leftMargin = dp(6);
         settingsBtn.setLayoutParams(setLp);
-        settingsBtn.setOnClickListener(v -> showAudioTrackMenu());
+        settingsBtn.setOnClickListener(v -> showVlcSettingsMenu());
         topBar.addView(settingsBtn);
 
         // Volume / Mute icon (exact reference speaker icon)
@@ -748,6 +760,67 @@ public class VideoPlayerActivity extends AppCompatActivity {
             .show();
     }
 
+    // Full VLC-Style Settings Menu (Audio Track, Subtitles, Sleep Timer, Loop Video, Speed)
+    private void showVlcSettingsMenu() {
+        if (player == null) return;
+        handler.removeCallbacks(hideHudTask);
+        String loopLbl = isLoopOn ? "Loop Video: ON" : "Loop Video: OFF";
+        String sleepLbl = sleepTimerMins > 0 ? ("Sleep Timer: " + sleepTimerMins + "m") : "Sleep Timer: OFF";
+        String curSp = (speeds[speedIdx] == 1.0f) ? "1x" : (speeds[speedIdx] == 2.0f ? "2x" : speeds[speedIdx] + "x");
+        String[] items = new String[]{
+            "Audio Track (Dual Audio)",
+            "Subtitles (On / Off / .srt)",
+            sleepLbl,
+            loopLbl,
+            "Playback Speed (" + curSp + ")"
+        };
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Player Settings (VLC)")
+            .setItems(items, (dialog, which) -> {
+                if (which == 0) {
+                    showAudioTrackMenu();
+                } else if (which == 1) {
+                    showVlcSubtitleMenu();
+                } else if (which == 2) {
+                    int[] opts = new int[]{0, 15, 30, 60};
+                    int next = 0;
+                    for (int i = 0; i < opts.length; i++) {
+                        if (opts[i] == sleepTimerMins) { next = opts[(i + 1) % opts.length]; break; }
+                    }
+                    sleepTimerMins = next;
+                    handler.removeCallbacks(sleepTimerTask);
+                    if (sleepTimerMins > 0) {
+                        handler.postDelayed(sleepTimerTask, sleepTimerMins * 60000L);
+                        showBadge("Sleep Timer: " + sleepTimerMins + " min");
+                    } else {
+                        showBadge("Sleep Timer OFF");
+                    }
+                    hideSystemBars();
+                    scheduleAutoHideHud();
+                } else if (which == 3) {
+                    isLoopOn = !isLoopOn;
+                    player.setRepeatMode(isLoopOn ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+                    showBadge(isLoopOn ? "Loop Video: ON" : "Loop Video: OFF");
+                    hideSystemBars();
+                    scheduleAutoHideHud();
+                } else if (which == 4) {
+                    speedIdx = (speedIdx + 1) % speeds.length;
+                    float sp = speeds[speedIdx];
+                    player.setPlaybackParameters(new PlaybackParameters(sp));
+                    String lbl = (sp == 1.0f) ? "1x" : (sp == 2.0f ? "2x" : sp + "x");
+                    if (speedLabel != null) speedLabel.setText(lbl);
+                    showBadge("Speed " + lbl);
+                    hideSystemBars();
+                    scheduleAutoHideHud();
+                }
+            })
+            .setOnCancelListener(d -> {
+                hideSystemBars();
+                scheduleAutoHideHud();
+            })
+            .show();
+    }
+
     // VLC-Style Audio Track Selector (Dual Audio MKV support via Settings gear icon)
     private void showAudioTrackMenu() {
         if (player == null) return;
@@ -811,6 +884,24 @@ public class VideoPlayerActivity extends AppCompatActivity {
     }
 
     private void setupGestureTouch(View view) {
+        ScaleGestureDetector scaleDetector = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override
+            public boolean onScale(ScaleGestureDetector d) {
+                if (isLocked || isSpeedBoosting) return true;
+                float sf = d.getScaleFactor();
+                if (sf > 1.12f && resizeIdx != 1) {
+                    resizeIdx = 1;
+                    playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
+                    showBadge("Zoom: Full / Crop");
+                } else if (sf < 0.88f && resizeIdx != 0) {
+                    resizeIdx = 0;
+                    playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+                    showBadge("Zoom: Fit");
+                }
+                return true;
+            }
+        });
+
         GestureDetector detector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onSingleTapConfirmed(MotionEvent e) {
@@ -820,6 +911,22 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 }
                 setHudVisible(!hudVisible);
                 return true;
+            }
+
+            @Override
+            public void onLongPress(MotionEvent e) {
+                if (isLocked || player == null || gestureMode != 0) return;
+                isSpeedBoosting = true;
+                preBoostSpeed = speeds[speedIdx];
+                player.setPlaybackParameters(new PlaybackParameters(2.0f));
+                if (player.getPlaybackState() != Player.STATE_ENDED && !player.isPlaying()) {
+                    player.play();
+                }
+                handler.removeCallbacks(hideBadgeTask);
+                if (gestureBadge != null) {
+                    gestureBadge.setText("\u23E9 2x Speed");
+                    gestureBadge.setVisibility(View.VISIBLE);
+                }
             }
 
             @Override
@@ -845,6 +952,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
         });
 
         view.setOnTouchListener((v, event) -> {
+            scaleDetector.onTouchEvent(event);
             detector.onTouchEvent(event);
             if (isLocked) return true;
 
@@ -853,16 +961,23 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 touchStartX = event.getX();
                 touchStartY = event.getY();
                 gestureMode = 0;
+                pendingSeekPos = -1L;
+                seekStartPos = (player != null) ? player.getCurrentPosition() : 0L;
                 WindowManager.LayoutParams lp = getWindow().getAttributes();
                 startBrightness = lp.screenBrightness < 0 ? 0.5f : lp.screenBrightness;
                 if (audioManager != null) {
                     startVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
                 }
             } else if (action == MotionEvent.ACTION_MOVE) {
+                if (isSpeedBoosting || event.getPointerCount() > 1) return true;
                 float dx = event.getX() - touchStartX;
                 float dy = touchStartY - event.getY();
-                if (gestureMode == 0 && Math.abs(dy) > dp(18) && Math.abs(dy) > Math.abs(dx) * 1.2f) {
-                    gestureMode = (touchStartX < v.getWidth() / 2f) ? 1 : 2;
+                if (gestureMode == 0) {
+                    if (Math.abs(dy) > dp(18) && Math.abs(dy) > Math.abs(dx) * 1.2f) {
+                        gestureMode = (touchStartX < v.getWidth() / 2f) ? 1 : 2;
+                    } else if (Math.abs(dx) > dp(24) && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+                        gestureMode = 3;
+                    }
                 }
                 float h = Math.max(dp(220), v.getHeight() * 0.65f);
                 if (gestureMode == 1) {
@@ -877,8 +992,30 @@ public class VideoPlayerActivity extends AppCompatActivity {
                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0);
                     int pct = Math.round((targetVol * 100f) / maxVol);
                     showMeter("🔊", pct, false);
+                } else if (gestureMode == 3 && player != null) {
+                    long dur = player.getDuration();
+                    float w = Math.max(dp(260), v.getWidth());
+                    long deltaMs = Math.round((dx / w) * 90000L);
+                    long target = Math.max(0L, seekStartPos + deltaMs);
+                    if (dur > 0) target = Math.min(dur, target);
+                    pendingSeekPos = target;
+                    long secDiff = (target - seekStartPos) / 1000L;
+                    String sign = secDiff >= 0 ? "+" : "-";
+                    showBadge(formatMs(target) + " (" + sign + Math.abs(secDiff) + "s)");
                 }
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (isSpeedBoosting) {
+                    isSpeedBoosting = false;
+                    if (player != null) {
+                        player.setPlaybackParameters(new PlaybackParameters(preBoostSpeed));
+                    }
+                    if (gestureBadge != null) gestureBadge.setVisibility(View.GONE);
+                }
+                if (gestureMode == 3 && pendingSeekPos >= 0L && player != null) {
+                    player.seekTo(pendingSeekPos);
+                    updateProgressUi();
+                    pendingSeekPos = -1L;
+                }
                 gestureMode = 0;
             }
             return true;
