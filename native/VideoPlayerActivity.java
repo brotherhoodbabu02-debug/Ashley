@@ -23,6 +23,7 @@ import android.database.Cursor;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
+import android.app.AlertDialog;
 import android.app.PictureInPictureParams;
 import android.content.res.Configuration;
 import android.util.Rational;
@@ -43,6 +44,8 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.TrackGroup;
+import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
@@ -338,7 +341,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
         playerView.setPlayer(player);
         player.setMediaItem(buildMediaItem(currentVideoUri, currentSubtitleUri));
         if (subLabel != null && currentSubtitleUri != null) {
-            subLabel.setText("CC On");
+            subLabel.setText("ON");
         }
         player.addListener(new Player.Listener() {
             @Override
@@ -387,58 +390,42 @@ public class VideoPlayerActivity extends AppCompatActivity {
     }
 
     private void buildPremiumHud(FrameLayout parent, String title) {
-        // --- TOP GRADIENT BAR ---
+        // --- TOP GRADIENT BAR (Pure minimalist floating white icons matching user's reference icon set) ---
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(14), dp(26), dp(14), dp(16));
+        topBar.setPadding(dp(14), dp(22), dp(14), dp(18));
         topBar.setBackground(new GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{Color.argb(220, 0, 0, 0), Color.TRANSPARENT}
+            new int[]{Color.argb(215, 0, 0, 0), Color.TRANSPARENT}
         ));
 
-        IconButton backBtn = new IconButton(this, "back", dp(40), true);
+        IconButton backBtn = new IconButton(this, "back", dp(42), false);
         backBtn.setOnClickListener(v -> finish());
         topBar.addView(backBtn);
 
         TextView titleView = new TextView(this);
         titleView.setText(title);
         titleView.setTextColor(Color.WHITE);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
         titleView.setSingleLine(true);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tLp.setMargins(dp(12), 0, dp(10), 0);
+        tLp.setMargins(dp(8), 0, dp(10), 0);
         topBar.addView(titleView, tLp);
 
-        // Speed pill
-        LinearLayout speedPill = makeControlPill();
-        IconButton speedIcon = new IconButton(this, "speed", dp(18), false);
-        speedPill.addView(speedIcon);
-        speedLabel = new TextView(this);
-        speedLabel.setText("1x");
-        speedLabel.setTextColor(Color.WHITE);
-        speedLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        speedLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        slLp.leftMargin = dp(4);
-        speedPill.addView(speedLabel, slLp);
-        speedPill.setOnClickListener(v -> {
-            speedIdx = (speedIdx + 1) % speeds.length;
-            float sp = speeds[speedIdx];
-            if (player != null) player.setPlaybackParameters(new PlaybackParameters(sp));
-            String lbl = (sp == 1.0f) ? "1x" : (sp == 2.0f ? "2x" : sp + "x");
-            speedLabel.setText(lbl);
-            showBadge("Speed " + lbl);
-            scheduleAutoHideHud();
-        });
-        topBar.addView(speedPill);
+        // Settings / Audio Track icon (gear icon from reference set)
+        IconButton settingsBtn = new IconButton(this, "settings", dp(40), false);
+        LinearLayout.LayoutParams setLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        setLp.leftMargin = dp(6);
+        settingsBtn.setLayoutParams(setLp);
+        settingsBtn.setOnClickListener(v -> showAudioTrackMenu());
+        topBar.addView(settingsBtn);
 
-        muteBtn = new IconButton(this, "vol_on", dp(38), true);
-        LinearLayout.LayoutParams mbLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        // Volume / Mute icon (exact reference speaker icon)
+        muteBtn = new IconButton(this, "vol_on", dp(40), false);
+        LinearLayout.LayoutParams mbLp = new LinearLayout.LayoutParams(dp(40), dp(40));
         mbLp.leftMargin = dp(8);
         muteBtn.setLayoutParams(mbLp);
         muteBtn.setOnClickListener(v -> {
@@ -457,21 +444,10 @@ public class VideoPlayerActivity extends AppCompatActivity {
         });
         topBar.addView(muteBtn);
 
-        IconButton lockBtn = new IconButton(this, "unlock", dp(38), true);
-        LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(dp(38), dp(38));
-        lbLp.leftMargin = dp(8);
-        lockBtn.setLayoutParams(lbLp);
-        lockBtn.setOnClickListener(v -> {
-            isLocked = true;
-            setHudVisible(false);
-            showUnlockTemporarily();
-            showBadge("Screen Locked");
-        });
-        topBar.addView(lockBtn);
-
+        // Picture-in-Picture icon (exact reference PiP icon)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            IconButton pipBtn = new IconButton(this, "pip", dp(38), true);
-            LinearLayout.LayoutParams pipLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+            IconButton pipBtn = new IconButton(this, "pip", dp(40), false);
+            LinearLayout.LayoutParams pipLp = new LinearLayout.LayoutParams(dp(40), dp(40));
             pipLp.leftMargin = dp(8);
             pipBtn.setLayoutParams(pipLp);
             pipBtn.setOnClickListener(v -> enterPipSafe());
@@ -484,22 +460,18 @@ public class VideoPlayerActivity extends AppCompatActivity {
             Gravity.TOP
         ));
 
-        // --- CENTER PLAY / REWIND / FORWARD ROW ---
+        // --- CENTER PURE WHITE REWIND / PLAY-PAUSE / FORWARD ROW (zero circles/blobs) ---
         LinearLayout centerRow = new LinearLayout(this);
         centerRow.setOrientation(LinearLayout.HORIZONTAL);
         centerRow.setGravity(Gravity.CENTER);
 
-        IconButton rwBtn = new IconButton(this, "rewind", dp(52), true);
+        IconButton rwBtn = new IconButton(this, "rewind", dp(56), false);
         rwBtn.setOnClickListener(v -> seekRelative(-10000L));
         centerRow.addView(rwBtn);
 
-        playPauseBtn = new IconButton(this, "pause", dp(70), false);
-        GradientDrawable playBg = new GradientDrawable();
-        playBg.setShape(GradientDrawable.OVAL);
-        playBg.setColor(Color.parseColor("#F28A63"));
-        playPauseBtn.setBackground(playBg);
-        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(dp(70), dp(70));
-        ppLp.setMargins(dp(28), 0, dp(28), 0);
+        playPauseBtn = new IconButton(this, "pause", dp(72), false);
+        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(dp(72), dp(72));
+        ppLp.setMargins(dp(38), 0, dp(38), 0);
         playPauseBtn.setLayoutParams(ppLp);
         playPauseBtn.setOnClickListener(v -> {
             if (player != null) {
@@ -516,7 +488,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
         });
         centerRow.addView(playPauseBtn);
 
-        IconButton fwBtn = new IconButton(this, "forward", dp(52), true);
+        IconButton fwBtn = new IconButton(this, "forward", dp(56), false);
         fwBtn.setOnClickListener(v -> seekRelative(10000L));
         centerRow.addView(fwBtn);
 
@@ -526,13 +498,13 @@ public class VideoPlayerActivity extends AppCompatActivity {
             Gravity.CENTER
         ));
 
-        // --- BOTTOM SEEKBAR & MX/VLC CONTROLS BAR ---
+        // --- BOTTOM SEEKBAR & PURE WHITE MINIMALIST ICON BAR ---
         LinearLayout bottomBox = new LinearLayout(this);
         bottomBox.setOrientation(LinearLayout.VERTICAL);
-        bottomBox.setPadding(dp(16), dp(20), dp(16), dp(20));
+        bottomBox.setPadding(dp(18), dp(22), dp(18), dp(16));
         bottomBox.setBackground(new GradientDrawable(
             GradientDrawable.Orientation.BOTTOM_TOP,
-            new int[]{Color.argb(230, 0, 0, 0), Color.TRANSPARENT}
+            new int[]{Color.argb(225, 0, 0, 0), Color.TRANSPARENT}
         ));
 
         LinearLayout seekRow = new LinearLayout(this);
@@ -585,125 +557,99 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
         durationView = new TextView(this);
         durationView.setText("0:00");
-        durationView.setTextColor(Color.argb(210, 255, 255, 255));
+        durationView.setTextColor(Color.argb(215, 255, 255, 255));
         durationView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         durationView.setTypeface(Typeface.DEFAULT_BOLD);
         seekRow.addView(durationView);
 
         bottomBox.addView(seekRow);
 
-        // Action row: Volume -, Volume +, Screen Adjust (Fit/Crop/Stretch), Rotate
+        // Pure White Minimalist Bottom Action Row (Lock, Speed, Subtitles VLC-style, Aspect, Rotate)
         LinearLayout actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
         actionRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        arLp.topMargin = dp(10);
+        arLp.topMargin = dp(8);
         actionRow.setLayoutParams(arLp);
 
-        // Left: Vol - / Vol + pills
-        LinearLayout volDownPill = makeControlPill();
-        TextView vdTxt = makePillText("Vol −");
-        volDownPill.addView(vdTxt);
-        volDownPill.setOnClickListener(v -> adjustSystemVolume(-1));
-        actionRow.addView(volDownPill);
+        // Left: Lock icon (exact reference padlock)
+        IconButton lockBtn = new IconButton(this, "unlock", dp(40), false);
+        lockBtn.setOnClickListener(v -> {
+            isLocked = true;
+            setHudVisible(false);
+            showUnlockTemporarily();
+            showBadge("Screen Locked");
+        });
+        actionRow.addView(lockBtn);
 
-        LinearLayout volUpPill = makeControlPill();
-        LinearLayout.LayoutParams vuLp = new LinearLayout.LayoutParams(
+        // Speed icon + tiny 1x label (no pill background)
+        LinearLayout speedWrap = new LinearLayout(this);
+        speedWrap.setOrientation(LinearLayout.HORIZONTAL);
+        speedWrap.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        vuLp.leftMargin = dp(8);
-        volUpPill.setLayoutParams(vuLp);
-        TextView vuTxt = makePillText("Vol +");
-        volUpPill.addView(vuTxt);
-        volUpPill.setOnClickListener(v -> adjustSystemVolume(1));
-        actionRow.addView(volUpPill);
+        swLp.leftMargin = dp(12);
+        speedWrap.setLayoutParams(swLp);
+        IconButton speedIcon = new IconButton(this, "speed", dp(36), false);
+        speedWrap.addView(speedIcon);
+        speedLabel = new TextView(this);
+        speedLabel.setText("1x");
+        speedLabel.setTextColor(Color.WHITE);
+        speedLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        speedLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        speedWrap.addView(speedLabel);
+        speedWrap.setOnClickListener(v -> {
+            speedIdx = (speedIdx + 1) % speeds.length;
+            float sp = speeds[speedIdx];
+            if (player != null) player.setPlaybackParameters(new PlaybackParameters(sp));
+            String lbl = (sp == 1.0f) ? "1x" : (sp == 2.0f ? "2x" : sp + "x");
+            speedLabel.setText(lbl);
+            showBadge("Speed " + lbl);
+            scheduleAutoHideHud();
+        });
+        actionRow.addView(speedWrap);
 
         // Spacer
         View spacer = new View(this);
         actionRow.addView(spacer, new LinearLayout.LayoutParams(0, dp(1), 1f));
 
-        // Right: CC Subtitles (.srt/.vtt) + Screen Adjust (Fit / Full Crop / Stretch) + Rotate
-        LinearLayout subPill = makeControlPill();
-        IconButton subIcon = new IconButton(this, "subtitle", dp(18), false);
-        subPill.addView(subIcon);
+        // Right: VLC-style Subtitles (exact reference CC rectangle icon — opens On/Off + Tracks + Pick .srt)
+        LinearLayout subWrap = new LinearLayout(this);
+        subWrap.setOrientation(LinearLayout.HORIZONTAL);
+        subWrap.setGravity(Gravity.CENTER_VERTICAL);
+        IconButton subIcon = new IconButton(this, "subtitle", dp(40), false);
+        subWrap.addView(subIcon);
         subLabel = new TextView(this);
-        subLabel.setText("CC");
-        subLabel.setTextColor(Color.WHITE);
-        subLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        subLabel.setText("");
+        subLabel.setTextColor(Color.parseColor("#F28A63"));
+        subLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         subLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams subLblLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        subLblLp.leftMargin = dp(4);
-        subPill.addView(subLabel, subLblLp);
-        subPill.setOnClickListener(v -> {
-            if (currentSubtitleUri == null) {
-                openSubtitlePicker();
-            } else {
-                subtitlesEnabled = !subtitlesEnabled;
-                if (player != null) {
-                    player.setTrackSelectionParameters(
-                        player.getTrackSelectionParameters()
-                            .buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled)
-                            .build()
-                    );
-                }
-                subLabel.setText(subtitlesEnabled ? "CC On" : "CC Off");
-                showBadge(subtitlesEnabled ? "Subtitles On (Hold to change)" : "Subtitles Off");
-                scheduleAutoHideHud();
-            }
-        });
-        subPill.setOnLongClickListener(v -> {
-            openSubtitlePicker();
-            return true;
-        });
-        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        spLp.rightMargin = dp(8);
-        subPill.setLayoutParams(spLp);
-        actionRow.addView(subPill);
+        subWrap.addView(subLabel);
+        subWrap.setOnClickListener(v -> showVlcSubtitleMenu());
+        actionRow.addView(subWrap);
 
-        LinearLayout aspectPill = makeControlPill();
-        IconButton aspectIcon = new IconButton(this, "aspect", dp(18), false);
-        aspectPill.addView(aspectIcon);
-        aspectLabel = new TextView(this);
-        aspectLabel.setText("Fit");
-        aspectLabel.setTextColor(Color.WHITE);
-        aspectLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        aspectLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams alLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        alLp.leftMargin = dp(5);
-        aspectPill.addView(aspectLabel, alLp);
-        aspectPill.setOnClickListener(v -> {
+        // Aspect Ratio / Fullscreen Corners icon (exact reference 4-corner icon)
+        IconButton aspectBtn = new IconButton(this, "aspect", dp(40), false);
+        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        abLp.leftMargin = dp(12);
+        aspectBtn.setLayoutParams(abLp);
+        aspectBtn.setOnClickListener(v -> {
             resizeIdx = (resizeIdx + 1) % resizeModes.length;
             playerView.setResizeMode(resizeModes[resizeIdx]);
-            aspectLabel.setText(resizeNames[resizeIdx]);
             showBadge("Screen: " + resizeNames[resizeIdx]);
             scheduleAutoHideHud();
         });
-        actionRow.addView(aspectPill);
+        actionRow.addView(aspectBtn);
 
-        LinearLayout rotPill = makeControlPill();
-        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        rpLp.leftMargin = dp(8);
-        rotPill.setLayoutParams(rpLp);
-        IconButton rotIcon = new IconButton(this, "rotate", dp(18), false);
-        rotPill.addView(rotIcon);
-        TextView rotTxt = makePillText("Rotate");
-        LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        rtLp.leftMargin = dp(5);
-        rotPill.addView(rotTxt, rtLp);
-        rotPill.setOnClickListener(v -> {
+        // Rotate icon (exact reference phone-rotate icon)
+        IconButton rotBtn = new IconButton(this, "rotate", dp(40), false);
+        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        rbLp.leftMargin = dp(12);
+        rotBtn.setLayoutParams(rbLp);
+        rotBtn.setOnClickListener(v -> {
             isLandscape = !isLandscape;
             setRequestedOrientation(isLandscape
                 ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -711,7 +657,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
             showBadge(isLandscape ? "Landscape Mode" : "Portrait Mode");
             scheduleAutoHideHud();
         });
-        actionRow.addView(rotPill);
+        actionRow.addView(rotBtn);
 
         bottomBox.addView(actionRow);
 
@@ -720,6 +666,148 @@ public class VideoPlayerActivity extends AppCompatActivity {
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM
         ));
+    }
+
+    // VLC-Style Subtitle Dialog: Subtitles OFF + All Embedded MKV/MP4 Subtitle Tracks + Select .srt/.vtt File
+    private void showVlcSubtitleMenu() {
+        if (player == null) return;
+        handler.removeCallbacks(hideHudTask);
+
+        final java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        final java.util.ArrayList<Tracks.Group> groups = new java.util.ArrayList<>();
+        final java.util.ArrayList<Integer> trackIndices = new java.util.ArrayList<>();
+
+        boolean isTextDisabled = player.getTrackSelectionParameters().disabledTrackTypes.contains(C.TRACK_TYPE_TEXT);
+        labels.add((isTextDisabled ? "\u2713 " : "   ") + "Subtitles OFF");
+        groups.add(null);
+        trackIndices.add(-1);
+
+        Tracks tracks = player.getCurrentTracks();
+        int subNum = 1;
+        for (Tracks.Group grp : tracks.getGroups()) {
+            if (grp.getType() == C.TRACK_TYPE_TEXT) {
+                for (int i = 0; i < grp.length; i++) {
+                    androidx.media3.common.Format fmt = grp.getTrackFormat(i);
+                    String name = fmt.label;
+                    if (name == null || name.trim().isEmpty()) {
+                        if (fmt.language != null && !fmt.language.trim().isEmpty() && !"und".equalsIgnoreCase(fmt.language)) {
+                            name = new Locale(fmt.language).getDisplayLanguage(Locale.ENGLISH);
+                        } else {
+                            name = "Subtitle Track " + subNum;
+                        }
+                    }
+                    boolean selected = !isTextDisabled && grp.isTrackSelected(i);
+                    labels.add((selected ? "\u2713 " : "   ") + name);
+                    groups.add(grp);
+                    trackIndices.add(i);
+                    subNum++;
+                }
+            }
+        }
+
+        labels.add("+ Select subtitle file (.srt / .vtt)");
+
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Subtitles (VLC Mode)")
+            .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                if (which == 0) {
+                    subtitlesEnabled = false;
+                    player.setTrackSelectionParameters(
+                        player.getTrackSelectionParameters()
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                            .build()
+                    );
+                    if (subLabel != null) subLabel.setText("");
+                    showBadge("Subtitles OFF");
+                } else if (which == labels.size() - 1) {
+                    openSubtitlePicker();
+                } else {
+                    Tracks.Group chosenGrp = groups.get(which);
+                    int chosenIdx = trackIndices.get(which);
+                    if (chosenGrp != null && chosenIdx >= 0) {
+                        subtitlesEnabled = true;
+                        player.setTrackSelectionParameters(
+                            player.getTrackSelectionParameters()
+                                .buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .setOverrideForType(new TrackSelectionOverride(chosenGrp.getMediaTrackGroup(), chosenIdx))
+                                .build()
+                        );
+                        if (subLabel != null) subLabel.setText("ON");
+                        showBadge("Subtitles ON");
+                    }
+                }
+                hideSystemBars();
+                scheduleAutoHideHud();
+            })
+            .setOnCancelListener(d -> {
+                hideSystemBars();
+                scheduleAutoHideHud();
+            })
+            .show();
+    }
+
+    // VLC-Style Audio Track Selector (Dual Audio MKV support via Settings gear icon)
+    private void showAudioTrackMenu() {
+        if (player == null) return;
+        handler.removeCallbacks(hideHudTask);
+
+        final java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        final java.util.ArrayList<Tracks.Group> groups = new java.util.ArrayList<>();
+        final java.util.ArrayList<Integer> trackIndices = new java.util.ArrayList<>();
+
+        Tracks tracks = player.getCurrentTracks();
+        int audNum = 1;
+        for (Tracks.Group grp : tracks.getGroups()) {
+            if (grp.getType() == C.TRACK_TYPE_AUDIO) {
+                for (int i = 0; i < grp.length; i++) {
+                    androidx.media3.common.Format fmt = grp.getTrackFormat(i);
+                    String name = fmt.label;
+                    if (name == null || name.trim().isEmpty()) {
+                        if (fmt.language != null && !fmt.language.trim().isEmpty() && !"und".equalsIgnoreCase(fmt.language)) {
+                            name = new Locale(fmt.language).getDisplayLanguage(Locale.ENGLISH);
+                        } else {
+                            name = "Audio Track " + audNum;
+                        }
+                    }
+                    boolean selected = grp.isTrackSelected(i);
+                    labels.add((selected ? "\u2713 " : "   ") + name);
+                    groups.add(grp);
+                    trackIndices.add(i);
+                    audNum++;
+                }
+            }
+        }
+
+        if (labels.isEmpty()) {
+            showBadge("Single Audio Track");
+            scheduleAutoHideHud();
+            return;
+        }
+
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Audio Track")
+            .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                Tracks.Group chosenGrp = groups.get(which);
+                int chosenIdx = trackIndices.get(which);
+                if (chosenGrp != null && chosenIdx >= 0) {
+                    player.setTrackSelectionParameters(
+                        player.getTrackSelectionParameters()
+                            .buildUpon()
+                            .setOverrideForType(new TrackSelectionOverride(chosenGrp.getMediaTrackGroup(), chosenIdx))
+                            .build()
+                    );
+                    showBadge("Audio: " + labels.get(which).trim());
+                }
+                hideSystemBars();
+                scheduleAutoHideHud();
+            })
+            .setOnCancelListener(d -> {
+                hideSystemBars();
+                scheduleAutoHideHud();
+            })
+            .show();
     }
 
     private void setupGestureTouch(View view) {
@@ -1027,7 +1115,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 player.prepare();
                 player.setPlayWhenReady(playNow);
             }
-            if (subLabel != null) subLabel.setText("CC On");
+            if (subLabel != null) subLabel.setText("ON");
             showBadge("Subtitles Loaded");
             scheduleAutoHideHud();
         }
@@ -1240,6 +1328,17 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 c.drawLine(cx + 2.2f * u, cy - 1.0f * u, cx + 3.6f * u, cy - 1.0f * u, strokePaint);
                 c.drawLine(cx - 3.6f * u, cy + 1.8f * u, cx - 1.2f * u, cy + 1.8f * u, strokePaint);
                 c.drawLine(cx + 0.4f * u, cy + 1.8f * u, cx + 3.6f * u, cy + 1.8f * u, strokePaint);
+            } else if ("settings".equals(type)) {
+                c.drawCircle(cx, cy, 2.3f * u, strokePaint);
+                c.drawCircle(cx, cy, 5.2f * u, strokePaint);
+                for (int i = 0; i < 6; i++) {
+                    double ang = Math.toRadians(i * 60);
+                    float x1 = cx + (float) Math.cos(ang) * 5.2f * u;
+                    float y1 = cy + (float) Math.sin(ang) * 5.2f * u;
+                    float x2 = cx + (float) Math.cos(ang) * 7.0f * u;
+                    float y2 = cy + (float) Math.sin(ang) * 7.0f * u;
+                    c.drawLine(x1, y1, x2, y2, strokePaint);
+                }
             } else if ("rotate".equals(type)) {
                 c.drawRoundRect(new RectF(cx - 5.8f * u, cy - 3.6f * u, cx + 5.8f * u, cy + 3.6f * u), 2f * u, 2f * u, strokePaint);
                 c.drawCircle(cx + 3.0f * u, cy, 0.9f * u, fillPaint);
