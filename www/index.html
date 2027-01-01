@@ -725,6 +725,112 @@
     }
     loadPersistedState();
 
+    // Real Daily History & 24-Hour Automatic Rollover (Steps, Screen Time, Mobile/Wi-Fi Data)
+    let activeDateKey = getTodayDateKey();
+    function loadDailyHistory() {
+      try { return JSON.parse(localStorage.getItem('clayhub_daily_history_v1') || '{}'); } catch (e) { return {}; }
+    }
+    function saveDailyHistory(hist) {
+      try {
+        const keys = Object.keys(hist).sort();
+        while (keys.length > 30) { delete hist[keys.shift()]; }
+        localStorage.setItem('clayhub_daily_history_v1', JSON.stringify(hist));
+      } catch (e) {}
+    }
+    function dateKeyOffset(daysAgo) {
+      const d = new Date();
+      d.setDate(d.getDate() - daysAgo);
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function shortDayLabel(daysAgo) {
+      const d = new Date();
+      d.setDate(d.getDate() - daysAgo);
+      return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+    }
+    function rebuildRealChartsFromHistory() {
+      if (!window.ClayNative) return;
+      const hist = loadDailyHistory();
+      const stepColors = [
+        'linear-gradient(180deg,#b7d8b5,#84b986)',
+        'linear-gradient(180deg,#8fd0c4,#59a89b)',
+        'linear-gradient(180deg,#fde08d,#f4ba54)',
+        'linear-gradient(180deg,#8fd0c4,#59a89b)',
+        'linear-gradient(180deg,#b7d8b5,#84b986)',
+        'linear-gradient(180deg,#9ec4e8,#6b9bd2)',
+        'linear-gradient(180deg,#fa9c79,#e86e4c)'
+      ];
+      const wkColors = [
+        'linear-gradient(180deg,#f9b68e,#ef8f63)',
+        'linear-gradient(180deg,#fde08d,#f4ba54)',
+        'linear-gradient(180deg,#b7d8b5,#84b986)',
+        'linear-gradient(180deg,#fa9c79,#e86e4c)',
+        'linear-gradient(180deg,#9ec4e8,#6b9bd2)',
+        'linear-gradient(180deg,#8fd0c4,#59a89b)',
+        'linear-gradient(180deg,#e4b4d8,#c582b8)'
+      ];
+      STEPS_WEEK.length = 0;
+      WEEKLY_DATA['This Week'].length = 0;
+      WEEKLY_DATA['Last Week'].length = 0;
+      for (let i = 6; i >= 0; i--) {
+        const k = dateKeyOffset(i);
+        const rec = hist[k] || {};
+        const lbl = i === 0 ? 'Today' : shortDayLabel(i);
+        const cIdx = 6 - i;
+        STEPS_WEEK.push({ day: lbl, steps: Number(rec.steps || (i === 0 ? state.stepsToday : 0)), color: stepColors[cIdx] });
+        WEEKLY_DATA['This Week'].push({ day: lbl, hours: Number(rec.screenHours || 0), color: wkColors[cIdx] });
+        const kPrev = dateKeyOffset(i + 7);
+        const recPrev = hist[kPrev] || {};
+        WEEKLY_DATA['Last Week'].push({ day: shortDayLabel(i + 7), hours: Number(recPrev.screenHours || 0), color: wkColors[cIdx] });
+      }
+      // Compute real streak from consecutive recorded days
+      let streak = 0;
+      for (let i = 0; i < 30; i++) {
+        const rec = hist[dateKeyOffset(i)];
+        if (rec && (rec.steps > 0 || rec.screenHours > 0 || rec.mobileMb > 0 || rec.wifiMb > 0)) streak++;
+        else if (i > 0) break;
+      }
+      state.streak = Math.max(1, streak);
+    }
+    function recordDailyHistorySnapshot() {
+      if (!window.ClayNative) return;
+      const today = getTodayDateKey();
+      const hist = loadDailyHistory();
+      const screenHrs = Math.round((getTotalScreenMins() / 60) * 10) / 10;
+      hist[today] = {
+        steps: Math.max(0, Number(state.stepsToday || 0)),
+        screenHours: screenHrs,
+        mobileMb: Math.round(getMobileUsedMb() * 10) / 10,
+        wifiMb: Math.round(getWifiUsedMb() * 10) / 10,
+        unlocks: Math.max(0, Number(state.phonePickups || 0))
+      };
+      saveDailyHistory(hist);
+      rebuildRealChartsFromHistory();
+    }
+    function checkDailyRollover() {
+      const nowKey = getTodayDateKey();
+      if (nowKey !== activeDateKey) {
+        recordDailyHistorySnapshot();
+        activeDateKey = nowKey;
+        state.stepsToday = 0;
+        state.phonePickups = 0;
+        state.breaksTaken = 0;
+        state.waterGlasses = 0;
+        state.realMobileMb = 0;
+        state.realWifiMb = 0;
+        if (Array.isArray(state.habits)) state.habits.forEach(h => { h.done = false; });
+        APPS_USAGE.length = 0;
+        DATA_APPS.length = 0;
+        savePersistedState();
+        rebuildRealChartsFromHistory();
+        if (window.ClayNative && typeof syncNativeAndroidData === 'function') {
+          syncNativeAndroidData(false);
+        } else {
+          renderView();
+        }
+      }
+    }
+    setInterval(checkDailyRollover, 60000);
+
     async function fetchRealLyricsForTrack(track, force = false) {
       if (!track) return;
       const key = track.id;
@@ -1646,8 +1752,14 @@
       return APPS_USAGE.reduce((acc, a) => acc + a.minutesToday, 0);
     }
 
-    function getMobileUsedMb() { return DATA_APPS.reduce((s, a) => s + a.mobileMb, 0); }
-    function getWifiUsedMb() { return DATA_APPS.reduce((s, a) => s + a.wifiMb, 0); }
+    function getMobileUsedMb() {
+      const sum = DATA_APPS.reduce((s, a) => s + Number(a.mobileMb || 0), 0);
+      return window.ClayNative ? Math.max(sum, Number(state.realMobileMb || 0)) : sum;
+    }
+    function getWifiUsedMb() {
+      const sum = DATA_APPS.reduce((s, a) => s + Number(a.wifiMb || 0), 0);
+      return window.ClayNative ? Math.max(sum, Number(state.realWifiMb || 0)) : sum;
+    }
     function formatDataMb(mb) { return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : Math.round(mb) + ' MB'; }
     function getScreenZone(mins) {
       return SCREEN_ZONES.find(z => mins >= z.min && mins <= z.max) || SCREEN_ZONES[SCREEN_ZONES.length - 1];
@@ -5258,10 +5370,12 @@
         if (state.hasUsageAccess && window.ClayNative.getUsageStatsJson) {
           const rawUsage = window.ClayNative.getUsageStatsJson();
           const uData = JSON.parse(rawUsage || '{}');
-          if (typeof uData.unlocks === 'number' && uData.unlocks > 0) {
+          if (typeof uData.unlocks === 'number') {
             state.phonePickups = uData.unlocks;
           }
-          if (Array.isArray(uData.apps) && uData.apps.length > 0) {
+          if (typeof uData.totalMobileMb === 'number') state.realMobileMb = uData.totalMobileMb;
+          if (typeof uData.totalWifiMb === 'number') state.realWifiMb = uData.totalWifiMb;
+          if (Array.isArray(uData.apps)) {
             APPS_USAGE.length = 0;
             uData.apps.forEach((a, idx) => {
               APPS_USAGE.push({
@@ -5274,12 +5388,29 @@
                 minutesToday: Math.max(1, Number(a.minutes) || 1),
                 limitMin: 90,
                 opensToday: Math.max(1, Number(a.opens) || 1),
-                dataMb: Math.round((Number(a.minutes) || 1) * 2.5),
+                dataMb: Number(a.dataMb || 0),
+                mobileMb: Number(a.mobileMb || 0),
+                wifiMb: Number(a.wifiMb || 0),
                 locked: false,
                 status: 'Live'
               });
             });
           }
+          if (Array.isArray(uData.dataApps)) {
+            DATA_APPS.length = 0;
+            uData.dataApps.forEach((da, idx) => {
+              DATA_APPS.push({
+                id: 'nat_d_' + idx,
+                pkg: da.pkg || '',
+                name: da.name || da.pkg || 'App',
+                icon: da.icon || '📱',
+                mobileMb: Number(da.mobileMb || 0),
+                wifiMb: Number(da.wifiMb || 0),
+                color: GRADIENTS_POOL[idx % GRADIENTS_POOL.length]
+              });
+            });
+          }
+          recordDailyHistorySnapshot();
         }
         if (window.ClayNative.loadLibrary) {
           window.ClayNative.loadLibrary('music');
@@ -5666,7 +5797,7 @@
         renderView();
       } catch (e) {}
     }
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFromNativeAudioState(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkDailyRollover(); syncFromNativeAudioState(); } });
     window.addEventListener('focus', () => syncFromNativeAudioState());
 
     window.onClayNativeAudioEvent = function (action) {
@@ -5837,30 +5968,36 @@
     });
 
     if (window.ClayNative) {
-      // Wipe fake web-preview demo data BEFORE first paint so real Android APK never flashes preview mode!
+      // Wipe ALL fake web-preview demo data BEFORE first paint so real Android APK shows 100% real data!
       TRACKS.length = 0;
       VIDEOS.length = 0;
-      if (typeof APP_USAGE !== 'undefined') APP_USAGE.length = 0;
+      APPS_USAGE.length = 0;
+      DATA_APPS.length = 0;
       state.stepsToday = 0;
-      state.unlocksToday = 0;
-      state.screenTimeMin = 0;
+      state.phonePickups = 0;
+      state.breaksTaken = 0;
+      state.realMobileMb = 0;
+      state.realWifiMb = 0;
+      state.songsPlayed = Number(localStorage.getItem('clayhub_songs_played') || 0);
+      state.videosWatched = Number(localStorage.getItem('clayhub_videos_watched') || 0);
       if (!localStorage.getItem('clayhub_activity_log_v1')) state.activityLog = [];
       try {
+        const todayKey = getTodayDateKey();
         const cachedStats = JSON.parse(localStorage.getItem('clayhub_cache_stats') || 'null');
-        if (cachedStats) {
+        if (cachedStats && cachedStats.dateKey === todayKey) {
           state.stepsToday = Number(cachedStats.stepsToday) || 0;
           state.batteryLevel = Number(cachedStats.batteryLevel) || state.batteryLevel;
-          state.unlocksToday = Number(cachedStats.unlocksToday) || 0;
-          state.screenTimeMin = Number(cachedStats.screenTimeMin) || 0;
+          state.phonePickups = Number(cachedStats.phonePickups) || 0;
         }
         if (window.ClayNative.getBatteryLevel) {
           const b = Number(window.ClayNative.getBatteryLevel());
           if (!isNaN(b) && b > 0) state.batteryLevel = b;
         }
-        if (window.ClayNative.getStepCount) {
-          const stp = Number(window.ClayNative.getStepCount());
+        if (window.ClayNative.getStepsToday) {
+          const stp = Number(window.ClayNative.getStepsToday());
           if (!isNaN(stp) && stp >= 0) state.stepsToday = stp;
         }
+        rebuildRealChartsFromHistory();
         const cachedM = JSON.parse(localStorage.getItem('clayhub_cache_tracks') || '[]');
         if (Array.isArray(cachedM) && cachedM.length > 0) {
           cachedM.forEach((x, idx) => {
