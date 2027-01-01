@@ -834,6 +834,7 @@
       }
     }
 
+    let nativeQueuePaths = [];
     function startNativeProgressTimer() {
       if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
       if (!window.ClayNative || !window.ClayNative.getNativeAudioStateJson) return;
@@ -895,6 +896,7 @@
               startIndex = 0;
             }
             const q = ordered.map(t => ({ path: t.rawPath || '', title: t.title || 'ClayHub Music', artist: t.artist || 'Offline Library' }));
+            nativeQueuePaths = q.map(x => x.path);
             window.ClayNative.playQueue(JSON.stringify(q), startIndex);
           } catch (e) {
             window.ClayNative.playNativeAudio(item.rawPath, item.title || 'ClayHub Music', item.artist || 'Offline Library', Math.floor(state.progressSec || 0));
@@ -1914,6 +1916,7 @@
             }
             const curIdx = cur ? Math.max(0, ordered.findIndex(t => t.id === cur.id)) : 0;
             const q = ordered.map(t => ({ path: t.rawPath || '', title: t.title || 'ClayHub Music', artist: t.artist || 'Offline Library' }));
+            nativeQueuePaths = q.map(x => x.path);
             window.ClayNative.updateQueue(JSON.stringify(q), curIdx);
           } catch (e) {}
         }
@@ -5417,6 +5420,7 @@
             const cleanMeta = (txt, fallback) => {
               let c = String(txt || '').replace(/(::|-)?\s*(www\.)?(sensongsmp3|isongs|naasongs|masstamilan|pagalworld|djpunjab|mrjatt|songspk)[\w.\-]*/ig, '');
               c = c.replace(/\[[^\]]*(mp3|kbps|songs|info|com|in|co)[^\]]*\]/ig, '').replace(/\([^)]*(mp3|kbps|songs|info|com)[^)]*\)/ig, '');
+              c = c.replace(/&#x?[0-9a-f]+;/ig, '').replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '').replace(/&amp;/ig, '&');
               c = c.replace(/\.(mp3|m4a|flac|wav|ogg|aac)$/i, '').replace(/[_]+/g, ' ').replace(/\s{2,}/g, ' ').replace(/^[\s\-:,|]+|[\s\-:,|]+$/g, '').trim();
               return c || fallback;
             };
@@ -5575,7 +5579,12 @@
         }
         if (!matched) {
           const idx = parseInt(action.slice(6), 10);
-          if (!isNaN(idx) && TRACKS[idx]) matched = TRACKS[idx];
+          if (!isNaN(idx) && nativeQueuePaths[idx]) {
+            matched = TRACKS.find(t => t.rawPath === nativeQueuePaths[idx]) || null;
+          }
+          if (!matched && !state.shuffleOn && !isNaN(idx) && TRACKS[idx]) {
+            matched = TRACKS[idx];
+          }
         }
         if (matched) {
           state.currentTrackId = matched.id;
