@@ -823,11 +823,26 @@
       if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
       if (!window.ClayNative || !window.ClayNative.getNativeAudioStateJson) return;
       progressInterval = setInterval(() => {
-        if (!state.isPlaying) return;
         try {
-          const curItem = getCurrentMedia();
           const raw = window.ClayNative.getNativeAudioStateJson();
           const st = JSON.parse(raw || '{}');
+          let curItem = getCurrentMedia();
+          if (st.path && (!curItem || curItem.rawPath !== st.path)) {
+            const realMatch = TRACKS.find(t => t.rawPath === st.path);
+            if (realMatch) {
+              state.currentTrackId = realMatch.id;
+              curItem = realMatch;
+              updateMiniPlayer();
+              if (state.nowPlayingOpen) renderNowPlayingSheet();
+              if (state.activeTab === 'music') renderView();
+            }
+          }
+          if (typeof st.playing === 'boolean' && st.playing !== state.isPlaying) {
+            state.isPlaying = st.playing;
+            updateMiniPlayer();
+            if (state.nowPlayingOpen) renderNowPlayingSheet();
+          }
+          if (!state.isPlaying) return;
           if (st.durationMs > 0 && curItem) {
             curItem.durationSec = Math.round(st.durationMs / 1000);
             curItem.duration = formatTime(curItem.durationSec);
@@ -5386,6 +5401,7 @@
       } catch (e) {}
     }
     document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFromNativeAudioState(); });
+    window.addEventListener('focus', () => syncFromNativeAudioState());
 
     window.onClayNativeAudioEvent = function (action) {
       if (typeof action === 'string' && action.startsWith('track:')) {
@@ -5622,7 +5638,7 @@
     renderView();
     updateMiniPlayer();
     updateNotifBadge();
-    if (window.ClayNative) { syncNativeAndroidData(false); }
+    if (window.ClayNative) { syncFromNativeAudioState(); syncNativeAndroidData(false); }
   </script>
 </body>
 </html>
