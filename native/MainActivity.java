@@ -514,7 +514,6 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 obj.put("positionMs", MusicService.getCurrentPositionMs());
                 obj.put("durationMs", MusicService.getDurationMs());
                 obj.put("path", MusicService.getCurrentPath() != null ? MusicService.getCurrentPath() : "");
-                obj.put("title", MusicService.getCurrentTitle() != null ? MusicService.getCurrentTitle() : "");
             } catch (Exception ignored) {}
             return obj.toString();
         }
