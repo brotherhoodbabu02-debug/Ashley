@@ -835,6 +835,56 @@
     }
 
     let nativeQueuePaths = [];
+    let originalTrackOrderIds = [];
+    function applyVisibleShuffle(turnOn, startRandomPlay) {
+      state.shuffleOn = !!turnOn;
+      if (TRACKS.length > 1) {
+        if (state.shuffleOn) {
+          if (!originalTrackOrderIds.length) {
+            originalTrackOrderIds = TRACKS.map(t => t.id);
+          }
+          // Fisher-Yates shuffle TRACKS visibly in-place
+          const curId = state.currentTrackId;
+          for (let i = TRACKS.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = TRACKS[i]; TRACKS[i] = TRACKS[j]; TRACKS[j] = tmp;
+          }
+          if (!startRandomPlay && curId) {
+            const idx = TRACKS.findIndex(t => t.id === curId);
+            if (idx > 0) {
+              const curObj = TRACKS.splice(idx, 1)[0];
+              TRACKS.unshift(curObj);
+            }
+          }
+        } else if (originalTrackOrderIds.length) {
+          const byId = new Map(TRACKS.map(t => [t.id, t]));
+          const restored = [];
+          originalTrackOrderIds.forEach(id => {
+            if (byId.has(id)) { restored.push(byId.get(id)); byId.delete(id); }
+          });
+          byId.forEach(t => restored.push(t));
+          TRACKS.length = 0;
+          restored.forEach(t => TRACKS.push(t));
+          originalTrackOrderIds = [];
+        }
+      }
+      if (startRandomPlay && state.shuffleOn && TRACKS.length) {
+        state.isPlaying = false;
+        playMedia(TRACKS[0].id);
+      } else {
+        if (window.ClayNative && window.ClayNative.updateQueue && TRACKS.length > 0) {
+          try {
+            const curIdx = Math.max(0, TRACKS.findIndex(t => t.id === state.currentTrackId));
+            const q = TRACKS.map(t => ({ path: t.rawPath || '', title: t.title || 'ClayHub Music', artist: t.artist || 'Offline Library' }));
+            nativeQueuePaths = q.map(x => x.path);
+            window.ClayNative.updateQueue(JSON.stringify(q), curIdx);
+          } catch (e) {}
+        }
+        renderView();
+        updateMiniPlayer();
+        if (state.nowPlayingOpen) renderNowPlayingSheet();
+      }
+    }
     function startNativeProgressTimer() {
       if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
       if (!window.ClayNative || !window.ClayNative.getNativeAudioStateJson) return;
@@ -1125,81 +1175,156 @@
         return false;
       }
       try {
-        const yearMatch = String(albumName || '').match(/\b(19\d{2}|20\d{2})\b/);
+        const yearMatch = String(albumName || '').match(/(19\d{2}|20\d{2})/);
         const targetYear = yearMatch ? yearMatch[1] : '';
+        const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const cleanSong = (s) => cleanAlbumQuery(String(s || '').replace(/^\d{1,3}[\s._\-]+/, ''));
+        const qLower = q.toLowerCase();
+        const qNorm = norm(q);
+        const qWords = qLower.split(/\s+/).filter(w => w.length >= 2);
+        const isLatinQ = /[a-z]/i.test(q);
+
         const albumTracks = TRACKS.filter(t => (t.album || 'Single Tracks') === albumName);
-        const firstTrack = albumTracks[0] || null;
-        const firstTrackTitle = firstTrack ? cleanAlbumQuery(firstTrack.title || '') : '';
+        const trackTitles = albumTracks
+          .map(t => cleanSong(t.title || ''))
+          .filter(t => t.length >= 3)
+          .slice(0, 4);
+        const firstTrackTitle = trackTitles[0] || '';
         const artistTokens = albumTracks
           .map(t => String(t.artist || '').toLowerCase())
           .join(' ')
           .split(/[^a-z]+/)
           .filter(w => w.length >= 4 && w !== 'offline' && w !== 'library' && w !== 'unknown');
 
+        const isJunkCompilation = (str) => /\b(mashup|best of|hits of|non[\s-]?stop|jukebox|remix|karaoke|instrumental|unplugged|lofi|lo-fi|top\s?\d+|super\s?hits|various artists|tribute|dj\s)/i.test(str);
+        const hasForeignScript = (str) => /[\u0600-\u06FF\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(str);
+        const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const qWordRe = qLower.length >= 2 ? new RegExp('(^|[^a-z0-9])' + escapeRe(qLower) + '([^a-z0-9]|$)', 'i') : null;
+
         if (!silent) showToast('✨ Matching exact HD cover for ' + albumName + '...');
         const candidates = [];
         const addResults = (arr, isSongHit) => {
           (arr || []).forEach(r => {
             if (!r || !r.artworkUrl100) return;
-            const hdUrl = r.artworkUrl100.replace(/100x100bb/i, '600x600bb');
-            if (candidates.some(c => c.hdUrl === hdUrl)) return;
-            const col = String(r.collectionName || '').toLowerCase();
-            const trk = String(r.trackName || '').toLowerCase();
-            const art = String(r.artistName || '').toLowerCase();
+            const colRaw = String(r.collectionName || '');
+            const trkRaw = String(r.trackName || '');
+            const artRaw = String(r.artistName || '');
+            if (isLatinQ && hasForeignScript(colRaw)) return;
+
+            const col = colRaw.toLowerCase();
+            const colNorm = norm(colRaw.replace(/\(.*?\)|\[.*?\]/g, ''));
+            const trk = trkRaw.toLowerCase();
+            const trkNorm = norm(trkRaw);
+            const art = artRaw.toLowerCase();
             const gen = String(r.primaryGenreName || '').toLowerCase();
             const relYear = String(r.releaseDate || '').slice(0, 4);
-            let score = isSongHit ? 15 : 10;
-            if (targetYear) {
-              if (relYear === targetYear) score += 65;
-              else if (relYear) score -= 25;
+
+            // Strict relevance check: album title OR one of the album's real songs MUST match!
+            const exactAlbumMatch = colNorm === qNorm || (qNorm.length >= 3 && colNorm.startsWith(qNorm + 'original'));
+            const wordAlbumMatch = !!(qWordRe && qWordRe.test(col));
+            const allWordsMatch = qWords.length > 0 && qWords.every(w => col.includes(w));
+            let songMatched = false;
+            if (isSongHit && trkNorm.length >= 4) {
+              for (const tt of trackTitles) {
+                const ttNorm = norm(tt);
+                if (ttNorm.length >= 4 && (trkNorm.includes(ttNorm.slice(0, 10)) || ttNorm.includes(trkNorm.slice(0, 10)))) {
+                  songMatched = true;
+                  break;
+                }
+              }
             }
-            if (col.includes('telugu') || gen.includes('telugu') || gen.includes('tollywood')) score += 45;
-            if (col.includes(q.toLowerCase())) score += 20;
-            if (firstTrackTitle && trk.includes(firstTrackTitle.toLowerCase().slice(0, 8))) score += 40;
+            if (!exactAlbumMatch && !wordAlbumMatch && !allWordsMatch && !songMatched) return;
+
+            const hdUrl = r.artworkUrl100.replace(/100x100bb/i, '600x600bb');
+            if (candidates.some(c => c.hdUrl === hdUrl)) return;
+
+            let score = 0;
+            if (exactAlbumMatch) score += 90;
+            else if (wordAlbumMatch) score += 55;
+            else if (allWordsMatch) score += 35;
+            if (songMatched) score += 70;
+
+            if (isJunkCompilation(colRaw) || isJunkCompilation(artRaw)) score -= 85;
+            if (col.includes('original motion picture') || col.includes('soundtrack') || gen.includes('soundtrack')) score += 25;
+            if (col.includes('telugu') || gen.includes('telugu') || gen.includes('tollywood') || gen.includes('indian') || gen.includes('tamil')) score += 25;
+
+            if (targetYear && relYear) {
+              const diff = Math.abs(parseInt(relYear, 10) - parseInt(targetYear, 10));
+              if (diff === 0) score += 35;
+              else if (diff === 1) score += 18;
+              else if (diff >= 5) score -= 20;
+            }
             for (const tok of artistTokens) {
-              if (art.includes(tok)) { score += 30; break; }
+              if (art.includes(tok) || col.includes(tok)) { score += 35; break; }
             }
-            candidates.push({ hdUrl, score, relYear, col: r.collectionName || q });
+            if (score >= 45) {
+              candidates.push({ hdUrl, score, relYear, col: colRaw || q });
+            }
           });
         };
 
-        // 1. Song + Album search (best for distinguishing Telugu Premam vs Malayalam Premam!)
+        // 1. Song + Album search (most accurate for Indian movie soundtracks like Arya / Remo / Premam)
         if (firstTrackTitle && firstTrackTitle.length >= 3) {
           try {
-            const r1 = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(q + ' ' + firstTrackTitle) + '&entity=song&country=IN&limit=8');
+            const r1 = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(firstTrackTitle + ' ' + q) + '&entity=song&country=IN&limit=10');
             if (r1.ok) addResults((await r1.json()).results, true);
           } catch (e) {}
         }
-        // 2. Album + Year search
+        // 2. Official Movie Soundtrack search
         try {
-          const term2 = targetYear ? (q + ' ' + targetYear) : q;
-          const r2 = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(term2) + '&entity=album&country=IN&limit=12');
+          const r2 = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(q + ' Original Motion Picture Soundtrack') + '&entity=album&country=IN&limit=10');
           if (r2.ok) addResults((await r2.json()).results, false);
         } catch (e) {}
-        // 3. Telugu-weighted fallback if year was present or few results
-        if (candidates.length < 3) {
+        // 3. Clean Album Name search (without year polluting into random 2004/2016 albums)
+        try {
+          const r3 = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&entity=album&country=IN&limit=12');
+          if (r3.ok) addResults((await r3.json()).results, false);
+        } catch (e) {}
+
+        // 4. IMDb official movie poster fallback for rare Telugu/Indian movie albums not on iTunes (e.g. Bharani 2007)
+        if (candidates.length === 0 && qNorm.length >= 3) {
           try {
-            const r3 = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(q + ' Telugu') + '&entity=album&country=IN&limit=6');
-            if (r3.ok) addResults((await r3.json()).results, false);
+            const firstCh = qLower.charAt(0).replace(/[^a-z0-9]/g, 'x') || 'x';
+            const rImdb = await fetch('https://v3.sg.media-imdb.com/suggestion/' + firstCh + '/' + encodeURIComponent(qLower) + '.json');
+            if (rImdb.ok) {
+              const j = await rImdb.json();
+              (j.d || []).forEach(item => {
+                if (!item || !item.i || !item.i.imageUrl || !item.l) return;
+                const tNorm = norm(item.l);
+                if (tNorm !== qNorm && !tNorm.startsWith(qNorm)) return;
+                const y = item.y ? String(item.y) : '';
+                let sc = tNorm === qNorm ? 80 : 55;
+                if (targetYear && y) {
+                  const diff = Math.abs(parseInt(y, 10) - parseInt(targetYear, 10));
+                  if (diff === 0) sc += 40;
+                  else if (diff === 1) sc += 15;
+                  else sc -= 25;
+                }
+                if (sc >= 55) {
+                  const img = item.i.imageUrl.replace(/_V1_.*\.jpg/i, '_V1_UX600_.jpg');
+                  candidates.push({ hdUrl: img, score: sc, relYear: y, col: item.l });
+                }
+              });
+            }
           } catch (e) {}
         }
 
         candidates.sort((a, b) => b.score - a.score);
         if (candidates.length > 0) {
           const prevIdx = silent ? 0 : (hdCoverCycleIdx[albumName] || 0);
-          const pickIdx = prevIdx % Math.min(candidates.length, 5);
+          const pickIdx = prevIdx % Math.min(candidates.length, 4);
           if (!silent) hdCoverCycleIdx[albumName] = pickIdx + 1;
           const chosen = candidates[pickIdx];
           saveAlbumCoverOverride(albumName, chosen.hdUrl);
           if (!silent) {
             const yrTag = chosen.relYear ? (' (' + chosen.relYear + ')') : '';
-            showToast('✅ HD cover updated: ' + chosen.col + yrTag + (candidates.length > 1 ? ' (Tap again for next)' : ''));
+            showToast('✅ Exact HD cover: ' + chosen.col + yrTag + (candidates.length > 1 ? ' (Tap again for next)' : ''));
             renderView();
             updateMiniPlayer();
           }
           return true;
         }
-        if (!silent) showToast('No official cover found for "' + q + '". Try Pick Photo.');
+        if (!silent) showToast('No exact HD cover found for "' + q + '" — use Pick Photo');
         return false;
       } catch (e) {
         if (!silent) showToast('Could not fetch HD cover (check internet).');
@@ -1901,27 +2026,9 @@
       document.getElementById('npPrevBtn').addEventListener('click', playPrevTrack);
       document.getElementById('npFavBtn').addEventListener('click', () => { toggleFavorite(cur.id); renderNowPlayingSheet(); });
       document.getElementById('npShuffleBtn').addEventListener('click', () => {
-        state.shuffleOn = !state.shuffleOn;
-        if (window.ClayNative && window.ClayNative.updateQueue && TRACKS.length > 1) {
-          try {
-            const cur = TRACKS.find(t => t.id === state.currentTrackId);
-            let ordered = TRACKS.slice();
-            if (state.shuffleOn) {
-              const rest = ordered.filter(t => !cur || t.id !== cur.id);
-              for (let i = rest.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1));
-                const tmp = rest[i]; rest[i] = rest[j]; rest[j] = tmp;
-              }
-              ordered = cur ? [cur].concat(rest) : rest;
-            }
-            const curIdx = cur ? Math.max(0, ordered.findIndex(t => t.id === cur.id)) : 0;
-            const q = ordered.map(t => ({ path: t.rawPath || '', title: t.title || 'ClayHub Music', artist: t.artist || 'Offline Library' }));
-            nativeQueuePaths = q.map(x => x.path);
-            window.ClayNative.updateQueue(JSON.stringify(q), curIdx);
-          } catch (e) {}
-        }
-        showToast(state.shuffleOn ? '🔀 Shuffle ON' : 'Shuffle OFF');
-        renderNowPlayingSheet();
+        const nextOn = !state.shuffleOn;
+        showToast(nextOn ? '🔀 Songs Shuffled' : 'Shuffle OFF — Original order');
+        applyVisibleShuffle(nextOn, false);
       });
       document.getElementById('npRepeatBtn').addEventListener('click', () => {
         const modes = ['off', 'all', 'one'];
@@ -4067,21 +4174,15 @@
       const playAllTracksBtn = document.getElementById('playAllTracksBtn');
       if (playAllTracksBtn) playAllTracksBtn.addEventListener('click', () => {
         if (!TRACKS.length) return;
-        state.shuffleOn = false;
+        if (state.shuffleOn) applyVisibleShuffle(false, false);
         state.isPlaying = false;
         playMedia(TRACKS[0].id);
       });
       const shuffleVibeBtn = document.getElementById('shuffleVibeBtn');
       if (shuffleVibeBtn) shuffleVibeBtn.addEventListener('click', () => {
-        state.shuffleOn = !state.shuffleOn;
-        showToast(state.shuffleOn ? '🔀 Shuffle ON' : 'Shuffle OFF');
-        if (state.shuffleOn && TRACKS.length) {
-          const rand = TRACKS[Math.floor(Math.random() * TRACKS.length)];
-          state.isPlaying = false;
-          playMedia(rand.id);
-        } else {
-          renderView();
-        }
+        const nextOn = !state.shuffleOn;
+        showToast(nextOn ? '🔀 Songs Shuffled' : 'Shuffle OFF — Original order');
+        applyVisibleShuffle(nextOn, nextOn);
       });
       const overviewRepeatBtn = document.getElementById('overviewRepeatBtn');
       if (overviewRepeatBtn) overviewRepeatBtn.addEventListener('click', () => {
