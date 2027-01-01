@@ -67,6 +67,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
     private static final int REQ_PERMS = 1001;
     private SensorManager sensorManager;
     private int currentStepsToday = 0;
+    private final java.util.concurrent.ExecutorService io = java.util.concurrent.Executors.newFixedThreadPool(3);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -110,7 +111,23 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
     @Override
     public void onDestroy() {
         MusicService.listener = null;
+        io.shutdownNow();
         super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_PERMS) {
+            initStepSensor();
+            if (this.bridge != null && this.bridge.getWebView() != null) {
+                runOnUiThread(() -> {
+                    this.bridge.getWebView().evaluateJavascript(
+                        "if(window.onClayPermissionsUpdated){window.onClayPermissionsUpdated();}", null
+                    );
+                });
+            }
+        }
     }
 
     @Override
@@ -138,6 +155,11 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
             }
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 needed.add(Manifest.permission.POST_NOTIFICATIONS);
+            }
+            if (Build.VERSION.SDK_INT >= 34) {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) != PackageManager.PERMISSION_GRANTED) {
+                    needed.add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED);
+                }
             }
         } else {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -391,8 +413,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                     out.put("found", false);
                     return out.toString();
                 }
-                String key = (cleanTitle + "_" + cleanArtist).toLowerCase().replaceAll("[^a-z0-9]+", "_");
-                if (key.length() > 64) key = key.substring(0, 64);
+                String key = cacheKey(cleanTitle + "_" + cleanArtist);
                 File dir = new File(ctx.getFilesDir(), "lyrics");
                 if (!dir.exists()) dir.mkdirs();
                 File cacheFile = new File(dir, key + ".txt");
@@ -573,29 +594,47 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
 
                 Map<String, Long> pkgTimeMs = new HashMap<>();
                 Map<String, Integer> pkgOpens = new HashMap<>();
-
-                List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
-                if (stats != null) {
-                    for (UsageStats s : stats) {
-                        long fg = s.getTotalTimeInForeground();
-                        if (fg >= 60000) {
-                            String pkg = s.getPackageName();
-                            pkgTimeMs.put(pkg, pkgTimeMs.getOrDefault(pkg, 0L) + fg);
-                        }
-                    }
-                }
+                Map<String, Long> activeStart = new HashMap<>();
 
                 UsageEvents events = usm.queryEvents(start, end);
                 UsageEvents.Event ev = new UsageEvents.Event();
                 while (events != null && events.hasNextEvent()) {
                     events.getNextEvent(ev);
                     int t = ev.getEventType();
+                    String pkg = ev.getPackageName();
+                    long ts = ev.getTimeStamp();
                     if (t == UsageEvents.Event.KEYGUARD_HIDDEN) {
                         unlocks++;
                     } else if (t == UsageEvents.Event.ACTIVITY_RESUMED || t == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-                        String pkg = ev.getPackageName();
                         if (pkg != null) {
                             pkgOpens.put(pkg, pkgOpens.getOrDefault(pkg, 0) + 1);
+                            activeStart.put(pkg, ts);
+                        }
+                    } else if (t == UsageEvents.Event.ACTIVITY_PAUSED || t == UsageEvents.Event.MOVE_TO_BACKGROUND) {
+                        if (pkg != null && activeStart.containsKey(pkg)) {
+                            long began = activeStart.remove(pkg);
+                            long delta = ts - began;
+                            if (delta > 0 && delta < 4 * 3600000L) {
+                                pkgTimeMs.put(pkg, pkgTimeMs.getOrDefault(pkg, 0L) + delta);
+                            }
+                        }
+                    }
+                }
+                for (Map.Entry<String, Long> openEntry : activeStart.entrySet()) {
+                    long delta = end - openEntry.getValue();
+                    if (delta > 0 && delta < 4 * 3600000L) {
+                        pkgTimeMs.put(openEntry.getKey(), pkgTimeMs.getOrDefault(openEntry.getKey(), 0L) + delta);
+                    }
+                }
+                if (pkgTimeMs.isEmpty()) {
+                    List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
+                    if (stats != null) {
+                        for (UsageStats s : stats) {
+                            long fg = s.getTotalTimeInForeground();
+                            if (fg >= 60000) {
+                                String pkg = s.getPackageName();
+                                pkgTimeMs.put(pkg, pkgTimeMs.getOrDefault(pkg, 0L) + fg);
+                            }
                         }
                     }
                 }
@@ -698,6 +737,60 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         }
 
         @JavascriptInterface
+        public void loadLibrary(String type) {
+            io.execute(() -> {
+                try {
+                    boolean music = "music".equals(type);
+                    String json = music ? getOfflineMusicJson() : getOfflineVideosJson();
+                    runOnUiThread(() -> {
+                        if (MainActivity.this.bridge != null && MainActivity.this.bridge.getWebView() != null) {
+                            MainActivity.this.bridge.getWebView().evaluateJavascript(
+                                "if(window.onClayLibrary){window.onClayLibrary('" + (music ? "music" : "video") + "'," + json + ");}",
+                                null
+                            );
+                        }
+                    });
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void fetchSongLyricsAsync(String reqId, String title, String artist) {
+            io.execute(() -> {
+                try {
+                    String json = fetchSongLyricsJson(title, artist);
+                    String safeId = reqId == null ? "" : reqId.replaceAll("[^a-zA-Z0-9_\-]", "");
+                    runOnUiThread(() -> {
+                        if (MainActivity.this.bridge != null && MainActivity.this.bridge.getWebView() != null) {
+                            MainActivity.this.bridge.getWebView().evaluateJavascript(
+                                "if(window.onClayAsyncResult){window.onClayAsyncResult('" + safeId + "'," + json + ");}",
+                                null
+                            );
+                        }
+                    });
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void fetchMoviePosterAsync(String reqId, String query, boolean forceRefresh) {
+            io.execute(() -> {
+                try {
+                    String json = fetchMoviePosterJsonForce(query, forceRefresh);
+                    String safeId = reqId == null ? "" : reqId.replaceAll("[^a-zA-Z0-9_\-]", "");
+                    runOnUiThread(() -> {
+                        if (MainActivity.this.bridge != null && MainActivity.this.bridge.getWebView() != null) {
+                            MainActivity.this.bridge.getWebView().evaluateJavascript(
+                                "if(window.onClayAsyncResult){window.onClayAsyncResult('" + safeId + "'," + json + ");}",
+                                null
+                            );
+                        }
+                    });
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
         public String getOfflineMusicJson() {
             JSONArray arr = new JSONArray();
             Map<String, String> albumArtCache = new HashMap<>();
@@ -717,7 +810,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 Cursor c = cr.query(uri, proj, sel, null, MediaStore.Audio.Media.DATE_ADDED + " DESC");
                 if (c != null) {
                     int limit = 0;
-                    while (c.moveToNext() && limit < 80) {
+                    while (c.moveToNext()) {
                         String title = c.getString(0);
                         String artist = c.getString(1);
                         String album = c.getString(2);
@@ -781,11 +874,15 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
             }
         }
 
+        private String cacheKey(String s) {
+            if (s == null || s.trim().isEmpty()) return "empty";
+            return java.util.UUID.nameUUIDFromBytes(
+                s.trim().toLowerCase(Locale.US).getBytes(java.nio.charset.StandardCharsets.UTF_8)
+            ).toString();
+        }
+
         private String posterCacheKey(String title) {
-            if (title == null) return "movie";
-            String s = title.toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
-            if (s.length() > 48) s = s.substring(0, 48);
-            return s.isEmpty() ? "movie" : s;
+            return cacheKey(title);
         }
 
         private File getPosterCacheFile(String key) {
@@ -1066,7 +1163,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 Cursor c = cr.query(uri, proj, null, null, MediaStore.Video.Media.DATE_ADDED + " DESC");
                 if (c != null) {
                     int limit = 0;
-                    while (c.moveToNext() && limit < 40) {
+                    while (c.moveToNext()) {
                         long mediaId = c.getLong(0);
                         String name = c.getString(1);
                         long dur = c.getLong(2);
