@@ -605,6 +605,7 @@
       nowPlayingOpen: false,
       nowPlayingSubTab: 'player',
       shuffleOn: false,
+      musicSearchQuery: '',
       repeatMode: 'off',
       eqPreset: 'Lo-fi Warm',
       sleepTimerMin: 0,
@@ -3317,7 +3318,15 @@
             `).join('')}
           </div>
 
-          ${bodyHtml}
+          <!-- 3D CLAYMORPHISM MUSIC SEARCH BAR -->
+          <div class="clay-pill px-3.5 py-2 flex items-center gap-2.5">
+            <span class="text-sm opacity-75">🔍</span>
+            <input id="musicSearchInput" type="search" value="${escHtml(state.musicSearchQuery || '')}" placeholder="Search songs, artists, albums..." class="w-full bg-transparent text-xs sm:text-sm font-bold outline-none placeholder:text-muted" autocomplete="off" />
+            <button id="clearMusicSearchBtn" type="button" class="text-xs font-black px-2 py-0.5 rounded-full bg-black/10 cursor-pointer ${state.musicSearchQuery ? '' : 'hidden'}">✕</button>
+          </div>
+
+          <div id="musicSearchResultsBox" class="${state.musicSearchQuery && state.musicSearchQuery.trim() ? '' : 'hidden'}"></div>
+          <div id="musicMainBody" class="${state.musicSearchQuery && state.musicSearchQuery.trim() ? 'hidden' : ''}">${bodyHtml}</div>
         </div>
       `;
     }
@@ -3970,6 +3979,70 @@
 
       const resetGenreBtn = document.getElementById('resetGenreBtn');
       if (resetGenreBtn) resetGenreBtn.addEventListener('click', () => { state.selectedCategory = null; renderView(); });
+      const musicSearchInput = document.getElementById('musicSearchInput');
+      const clearMusicSearchBtn = document.getElementById('clearMusicSearchBtn');
+      const musicSearchResultsBox = document.getElementById('musicSearchResultsBox');
+      const musicMainBody = document.getElementById('musicMainBody');
+      const renderMusicSearchResults = () => {
+        if (!musicSearchResultsBox || !musicMainBody) return;
+        const q = String(state.musicSearchQuery || '').trim().toLowerCase();
+        if (clearMusicSearchBtn) clearMusicSearchBtn.classList.toggle('hidden', !q);
+        if (!q) {
+          musicSearchResultsBox.classList.add('hidden');
+          musicSearchResultsBox.innerHTML = '';
+          musicMainBody.classList.remove('hidden');
+          return;
+        }
+        const hits = TRACKS.filter(t =>
+          (t.title && t.title.toLowerCase().includes(q)) ||
+          (t.artist && t.artist.toLowerCase().includes(q)) ||
+          (t.album && t.album.toLowerCase().includes(q)) ||
+          (t.folder && t.folder.toLowerCase().includes(q))
+        );
+        musicMainBody.classList.add('hidden');
+        musicSearchResultsBox.classList.remove('hidden');
+        musicSearchResultsBox.innerHTML = `
+          <div class="clay-card p-4 space-y-1.5">
+            <div class="flex items-center justify-between px-1 mb-2">
+              <span class="font-black text-sm">Matching Songs (${hits.length})</span>
+            </div>
+            ${hits.length ? hits.map((t, i) => renderOtoTrackRow(t, i)).join('') : '<div class="text-xs text-muted font-bold py-6 text-center">No songs found for "' + escHtml(state.musicSearchQuery) + '"</div>'}
+          </div>
+        `;
+        musicSearchResultsBox.querySelectorAll('[data-play]').forEach(el => {
+          el.addEventListener('click', (e) => {
+            if (e.target.closest('button[data-fav]') || e.target.closest('button[data-media-menu]')) return;
+            playMedia(el.getAttribute('data-play'));
+          });
+        });
+        musicSearchResultsBox.querySelectorAll('[data-fav]').forEach(el => {
+          el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleFavorite(el.getAttribute('data-fav'));
+            renderMusicSearchResults();
+          });
+        });
+        musicSearchResultsBox.querySelectorAll('[data-media-menu]').forEach(el => {
+          el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openMediaActionSheet(el.getAttribute('data-media-type') || 'track', el.getAttribute('data-media-menu'));
+          });
+        });
+      };
+      if (musicSearchInput) {
+        if (state.musicSearchQuery && state.musicSearchQuery.trim()) renderMusicSearchResults();
+        musicSearchInput.addEventListener('input', (e) => {
+          state.musicSearchQuery = e.target.value || '';
+          renderMusicSearchResults();
+        });
+      }
+      if (clearMusicSearchBtn) {
+        clearMusicSearchBtn.addEventListener('click', () => {
+          state.musicSearchQuery = '';
+          if (musicSearchInput) { musicSearchInput.value = ''; musicSearchInput.focus(); }
+          renderMusicSearchResults();
+        });
+      }
       const openFullMusicBtn = document.getElementById('openFullMusicBtn');
       if (openFullMusicBtn) openFullMusicBtn.addEventListener('click', () => { state.nowPlayingOpen = true; renderNowPlayingSheet(); });
       const playAllTracksBtn = document.getElementById('playAllTracksBtn');
