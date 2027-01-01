@@ -759,7 +759,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
             io.execute(() -> {
                 try {
                     String json = fetchSongLyricsJson(title, artist);
-                    String safeId = reqId == null ? "" : reqId.replaceAll("[^a-zA-Z0-9_\-]", "");
+                    String safeId = reqId == null ? "" : reqId.replaceAll("[^a-zA-Z0-9_-]", "");
                     runOnUiThread(() -> {
                         if (MainActivity.this.bridge != null && MainActivity.this.bridge.getWebView() != null) {
                             MainActivity.this.bridge.getWebView().evaluateJavascript(
@@ -777,7 +777,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
             io.execute(() -> {
                 try {
                     String json = fetchMoviePosterJsonForce(query, forceRefresh);
-                    String safeId = reqId == null ? "" : reqId.replaceAll("[^a-zA-Z0-9_\-]", "");
+                    String safeId = reqId == null ? "" : reqId.replaceAll("[^a-zA-Z0-9_-]", "");
                     runOnUiThread(() -> {
                         if (MainActivity.this.bridge != null && MainActivity.this.bridge.getWebView() != null) {
                             MainActivity.this.bridge.getWebView().evaluateJavascript(
