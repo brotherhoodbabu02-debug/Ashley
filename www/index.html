@@ -5223,6 +5223,8 @@
           const rawVids = window.ClayNative.getOfflineVideosJson();
           const vList = JSON.parse(rawVids || '[]');
           if (Array.isArray(vList) && vList.length > 0) {
+            const prevFbVid = VIDEOS.find(v => v.id === state.currentVideoId);
+            const prevFbVidKey = prevFbVid ? (prevFbVid.rawPath || String(prevFbVid.mediaId || '')) : '';
             VIDEOS.length = 0;
             vList.forEach((v, idx) => {
               const cleaned = cleanMovieFilename(v.title || 'Video');
@@ -5271,7 +5273,8 @@
                 savedTimeSec: 0
               });
             });
-            state.currentVideoId = VIDEOS[0].id;
+            const keptFbVid = (prevFbVidKey && VIDEOS.find(v => (v.rawPath && v.rawPath === prevFbVidKey) || (v.mediaId && String(v.mediaId) === prevFbVidKey))) || VIDEOS.find(v => v.id === state.currentVideoId);
+            state.currentVideoId = keptFbVid ? keptFbVid.id : VIDEOS[0].id;
             setTimeout(() => fetchAllMoviePosters(true), 600);
           }
         }
@@ -5405,6 +5408,8 @@
     window.onClayLibrary = function (type, list) {
       try {
         if (type === 'music' && Array.isArray(list) && list.length > 0) {
+          const prevTrk = TRACKS.find(t => t.id === state.currentTrackId);
+          const prevTrkKey = prevTrk ? (prevTrk.rawPath || String(prevTrk.mediaId || '')) : '';
           TRACKS.length = 0;
           list.forEach((t, idx) => {
             const durSec = Math.max(10, Math.round((Number(t.durationMs) || 180000) / 1000));
@@ -5442,7 +5447,8 @@
               bpm: 88
             });
           });
-          if (!TRACKS.some(t => t.id === state.currentTrackId)) state.currentTrackId = TRACKS[0].id;
+          const keptTrk = (prevTrkKey && TRACKS.find(t => (t.rawPath && t.rawPath === prevTrkKey) || (t.mediaId && String(t.mediaId) === prevTrkKey))) || TRACKS.find(t => t.id === state.currentTrackId);
+          state.currentTrackId = keptTrk ? keptTrk.id : TRACKS[0].id;
           try {
             const slimM = TRACKS.slice(0, 120).map(x => ({
               id: x.id, title: x.title, artist: x.artist, album: x.album, folder: x.folder,
@@ -5455,6 +5461,8 @@
           updateMiniPlayer();
           renderView();
         } else if (type === 'video' && Array.isArray(list) && list.length > 0) {
+          const prevVid = VIDEOS.find(v => v.id === state.currentVideoId);
+          const prevVidKey = prevVid ? (prevVid.rawPath || String(prevVid.mediaId || '')) : '';
           VIDEOS.length = 0;
           list.forEach((v, idx) => {
             const cleaned = cleanMovieFilename(v.title || 'Video');
@@ -5512,7 +5520,8 @@
               });
             } catch (e) {}
           }
-          state.currentVideoId = VIDEOS[0].id;
+          const keptVid = (prevVidKey && VIDEOS.find(v => (v.rawPath && v.rawPath === prevVidKey) || (v.mediaId && String(v.mediaId) === prevVidKey))) || VIDEOS.find(v => v.id === state.currentVideoId);
+          state.currentVideoId = keptVid ? keptVid.id : VIDEOS[0].id;
           try {
             const slimV = VIDEOS.slice(0, 80).map(x => ({
               id: x.id, title: x.title, channel: x.channel, category: x.category, folder: x.folder,
