@@ -819,6 +819,27 @@
       }
     }
 
+    function startNativeProgressTimer() {
+      if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
+      if (!window.ClayNative || !window.ClayNative.getNativeAudioStateJson) return;
+      progressInterval = setInterval(() => {
+        if (!state.isPlaying) return;
+        try {
+          const curItem = getCurrentMedia();
+          const raw = window.ClayNative.getNativeAudioStateJson();
+          const st = JSON.parse(raw || '{}');
+          if (st.durationMs > 0 && curItem) {
+            curItem.durationSec = Math.round(st.durationMs / 1000);
+            curItem.duration = formatTime(curItem.durationSec);
+          }
+          if (st.positionMs >= 0) {
+            state.progressSec = Math.floor(st.positionMs / 1000);
+          }
+          updatePlayerProgressUI();
+        } catch (e) {}
+      }, 500);
+    }
+
     function startAudioEngine() {
       stopAudioEngine(false);
       const item = getCurrentMedia();
@@ -832,8 +853,19 @@
         const curIdx = TRACKS.findIndex(t => t.id === item.id);
         if (window.ClayNative.playQueue && curIdx >= 0 && Math.floor(state.progressSec || 0) <= 1) {
           try {
-            const q = TRACKS.map(t => ({ path: t.rawPath || '', title: t.title || 'ClayHub Music', artist: t.artist || 'Offline Library' }));
-            window.ClayNative.playQueue(JSON.stringify(q), curIdx);
+            let ordered = TRACKS.slice();
+            let startIndex = curIdx;
+            if (state.shuffleOn && ordered.length > 1) {
+              const rest = ordered.filter(t => t.id !== item.id);
+              for (let i = rest.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                const tmp = rest[i]; rest[i] = rest[j]; rest[j] = tmp;
+              }
+              ordered = [item].concat(rest);
+              startIndex = 0;
+            }
+            const q = ordered.map(t => ({ path: t.rawPath || '', title: t.title || 'ClayHub Music', artist: t.artist || 'Offline Library' }));
+            window.ClayNative.playQueue(JSON.stringify(q), startIndex);
           } catch (e) {
             window.ClayNative.playNativeAudio(item.rawPath, item.title || 'ClayHub Music', item.artist || 'Offline Library', Math.floor(state.progressSec || 0));
           }
@@ -848,21 +880,7 @@
         if (window.ClayNative.setNativeAudioMuted) {
           window.ClayNative.setNativeAudioMuted(!!state.isMuted);
         }
-        progressInterval = setInterval(() => {
-          if (!state.isPlaying) return;
-          try {
-            const raw = window.ClayNative.getNativeAudioStateJson();
-            const st = JSON.parse(raw || '{}');
-            if (st.durationMs > 0) {
-              item.durationSec = Math.round(st.durationMs / 1000);
-              item.duration = formatTime(item.durationSec);
-            }
-            if (st.positionMs >= 0) {
-              state.progressSec = Math.floor(st.positionMs / 1000);
-            }
-            updatePlayerProgressUI();
-          } catch (e) {}
-        }, 500);
+        startNativeProgressTimer();
         return;
       }
       const realAudio = document.getElementById('realAudioEl');
@@ -1584,10 +1602,23 @@
       renderView();
     }
 
+    function getSavedFavs(storageKey) {
+      try { return new Set(JSON.parse(localStorage.getItem(storageKey) || '[]')); } catch (e) { return new Set(); }
+    }
+    function persistFav(storageKey, itemKey, isFav) {
+      if (!itemKey) return;
+      try {
+        const s = getSavedFavs(storageKey);
+        if (isFav) s.add(itemKey); else s.delete(itemKey);
+        localStorage.setItem(storageKey, JSON.stringify(Array.from(s)));
+      } catch (e) {}
+    }
+
     function toggleFavorite(trackId) {
       const t = TRACKS.find(x => x.id === trackId);
       if (!t) return;
       t.fav = !t.fav;
+      persistFav('clayhub_fav_tracks', t.rawPath || t.title, t.fav);
       showToast(t.fav ? `❤️ Saved "${t.title}" to Favorites` : `Removed "${t.title}" from Favorites`);
       if (t.fav) logActivity('Music', '❤️', `Liked ${t.title} — ${t.artist}`);
       renderView();
@@ -1597,6 +1628,7 @@
       const v = VIDEOS.find(x => x.id === vidId);
       if (!v) return;
       v.fav = !v.fav;
+      persistFav('clayhub_fav_videos', v.rawPath || v.title, v.fav);
       showToast(v.fav ? `❤️ Liked video "${v.title}"` : `Removed "${v.title}" from Likes`);
       if (v.fav) logActivity('Video', '❤️', `Liked video ${v.title}`);
       if (state.videoViewMode === 'player' && document.getElementById('vlcFullscreenStage')) {
@@ -5103,8 +5135,8 @@
           try { window.ClayNative.setNativeEqPreset(state.eqPreset); } catch (e) {}
         }
         const realNotifs = [];
-        if (state.batteryPct > 0 && state.batteryPct <= 20) {
-          realNotifs.push({ id: 'bat', text: 'Battery is low (' + state.batteryPct + '%). Plug in soon.', time: 'Now', unread: true });
+        if (state.batteryLevel > 0 && state.batteryLevel <= 20) {
+          realNotifs.push({ id: 'bat', text: 'Battery is low (' + state.batteryLevel + '%). Plug in soon.', time: 'Now', unread: true });
         }
         if (TRACKS.length > 0 || VIDEOS.length > 0) {
           realNotifs.push({ id: 'lib', text: 'Synced ' + TRACKS.length + ' songs & ' + VIDEOS.length + ' videos from phone storage.', time: 'Just now', unread: false });
@@ -5214,10 +5246,13 @@
               durationSec: durSec,
               genre: 'Offline',
               plays: 'Offline',
-              cover: t.coverBase64 || 'user_uploaded_files/ttl=63d/tool_generated/watermarked_img_2673634525800770804.png',
+              artUrl: t.artBase64 || '',
+              cover: t.artBase64 || '',
+              grad: GRADIENTS_POOL[idx % GRADIENTS_POOL.length],
+              emoji: '🎵',
               gradient: 'linear-gradient(135deg, #2b4c59 0%, #629f95 55%, #f28a63 100%)',
               accent: '#f28a63',
-              fav: false,
+              fav: getSavedFavs('clayhub_fav_tracks').has(t.path || cleanTitle),
               blobUrl: fileUrl,
               rawPath: t.path || '',
               mediaId: Number(t.mediaId || 0),
@@ -5248,7 +5283,7 @@
             VIDEOS.push({
               id: 'nat_v_' + idx,
               poster: isRealMovie
-                ? (diskPoster || (cachedMov && cachedMov.poster) || v.thumbBase64 || 'user_uploaded_files/ttl=63d/tool_generated/watermarked_img_8137716561361279919.png')
+                ? (diskPoster || (cachedMov && cachedMov.poster) || v.thumbBase64 || '')
                 : (v.thumbBase64 || ''),
               title: cleaned.title,
               channel: folderName + ' Folder',
@@ -5270,7 +5305,7 @@
               synopsis: 'Offline video loaded directly from your phone storage (' + (v.path || folderName) + ').',
               palette: ['#3d7068', '#f28a63', '#162133'],
               deepBg: '#141a24',
-              fav: false,
+              fav: getSavedFavs('clayhub_fav_videos').has(v.path || cleaned.title),
               blobUrl: fileUrl,
               rawPath: v.path || '',
               mediaId: Number(v.mediaId || 0),
@@ -5311,6 +5346,8 @@
         }
         if (typeof st.playing === 'boolean') state.isPlaying = st.playing;
         if (typeof st.positionMs === 'number' && st.positionMs > 0) state.progressSec = Math.floor(st.positionMs / 1000);
+        if (state.isPlaying) startNativeProgressTimer();
+        else if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
         updateMiniPlayer();
         if (state.nowPlayingOpen) renderNowPlayingSheet();
         renderView();
@@ -5320,22 +5357,35 @@
 
     window.onClayNativeAudioEvent = function (action) {
       if (typeof action === 'string' && action.startsWith('track:')) {
-        const idx = parseInt(action.slice(6), 10);
-        if (!isNaN(idx) && TRACKS[idx]) {
-          state.currentTrackId = TRACKS[idx].id;
+        let matched = null;
+        if (window.ClayNative && window.ClayNative.getNativeAudioStateJson) {
+          try {
+            const st = JSON.parse(window.ClayNative.getNativeAudioStateJson() || '{}');
+            if (st.path) matched = TRACKS.find(t => t.rawPath === st.path) || null;
+          } catch (e) {}
+        }
+        if (!matched) {
+          const idx = parseInt(action.slice(6), 10);
+          if (!isNaN(idx) && TRACKS[idx]) matched = TRACKS[idx];
+        }
+        if (matched) {
+          state.currentTrackId = matched.id;
           state.progressSec = 0;
           state.isPlaying = true;
+          startNativeProgressTimer();
           updateMiniPlayer();
           if (state.nowPlayingOpen) renderNowPlayingSheet();
           renderView();
         }
       } else if (action === 'playing') {
         state.isPlaying = true;
+        startNativeProgressTimer();
         updateMiniPlayer();
         if (state.nowPlayingOpen) renderNowPlayingSheet();
         renderView();
       } else if (action === 'paused') {
         state.isPlaying = false;
+        if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
         updateMiniPlayer();
         if (state.nowPlayingOpen) renderNowPlayingSheet();
         renderView();
