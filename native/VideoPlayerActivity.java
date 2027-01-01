@@ -374,10 +374,10 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 if (playPauseBtn != null) {
                     playPauseBtn.setIconType(isPlaying ? "pause" : "play");
                 }
-                handler.removeCallbacks(progressTask);
+                handler.removeCallbacks(tickTask);
                 updateProgressUi();
                 if (isPlaying) {
-                    handler.postDelayed(progressTask, 400);
+                    handler.postDelayed(tickTask, 400);
                     scheduleAutoHideHud();
                 }
             }
