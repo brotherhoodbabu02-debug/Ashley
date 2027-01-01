@@ -4971,7 +4971,9 @@
             });
           }
         }
-        if (window.ClayNative.getOfflineMusicJson) {
+        if (window.ClayNative.loadLibrary) {
+          window.ClayNative.loadLibrary('music');
+        } else if (window.ClayNative.getOfflineMusicJson) {
           const rawMusic = window.ClayNative.getOfflineMusicJson();
           const mList = JSON.parse(rawMusic || '[]');
           if (Array.isArray(mList) && mList.length > 0) {
@@ -5009,7 +5011,9 @@
             state.currentTrackId = TRACKS[0].id;
           }
         }
-        if (window.ClayNative.getOfflineVideosJson) {
+        if (window.ClayNative.loadLibrary) {
+          window.ClayNative.loadLibrary('video');
+        } else if (window.ClayNative.getOfflineVideosJson) {
           const rawVids = window.ClayNative.getOfflineVideosJson();
           const vList = JSON.parse(rawVids || '[]');
           if (Array.isArray(vList) && vList.length > 0) {
@@ -5182,6 +5186,120 @@
       }
     };
 
+
+
+    window.onClayLibrary = function (type, list) {
+      try {
+        if (type === 'music' && Array.isArray(list) && list.length > 0) {
+          TRACKS.length = 0;
+          list.forEach((t, idx) => {
+            const durSec = Math.max(10, Math.round((Number(t.durationMs) || 180000) / 1000));
+            const fileUrl = encodeNativeFileUrl(t.path);
+            const cleanMeta = (txt, fallback) => {
+              let c = String(txt || '').replace(/(::|-)?\s*(www\.)?(sensongsmp3|isongs|naasongs|masstamilan|pagalworld|djpunjab|mrjatt|songspk)[\w.\-]*/ig, '');
+              c = c.replace(/\[[^\]]*(mp3|kbps|songs|info|com|in|co)[^\]]*\]/ig, '').replace(/\([^)]*(mp3|kbps|songs|info|com)[^)]*\)/ig, '');
+              c = c.replace(/\.(mp3|m4a|flac|wav|ogg|aac)$/i, '').replace(/[_]+/g, ' ').replace(/\s{2,}/g, ' ').replace(/^[\s\-:,|]+|[\s\-:,|]+$/g, '').trim();
+              return c || fallback;
+            };
+            const cleanTitle = cleanMeta(t.title, 'Track ' + (idx + 1));
+            const cleanArtist = cleanMeta(t.artist, 'Offline Library');
+            const cleanAlbum = cleanMeta(t.album, t.folder || 'Phone Music');
+            TRACKS.push({
+              id: 'nat_m_' + idx,
+              title: cleanTitle,
+              artist: cleanArtist,
+              album: cleanAlbum,
+              folder: t.folder || 'Music',
+              duration: formatSecToClock(durSec),
+              durationSec: durSec,
+              genre: 'Offline',
+              plays: 'Offline',
+              cover: t.coverBase64 || 'user_uploaded_files/ttl=63d/tool_generated/watermarked_img_2673634525800770804.png',
+              gradient: 'linear-gradient(135deg, #2b4c59 0%, #629f95 55%, #f28a63 100%)',
+              accent: '#f28a63',
+              fav: false,
+              blobUrl: fileUrl,
+              rawPath: t.path || '',
+              mediaId: Number(t.mediaId || 0),
+              chords: [[261.63,329.63,392.00,493.88],[220.00,261.63,329.63,392.00]],
+              bpm: 88
+            });
+          });
+          if (!TRACKS.some(t => t.id === state.currentTrackId)) state.currentTrackId = TRACKS[0].id;
+          syncFromNativeAudioState();
+          updateMiniPlayer();
+          renderView();
+        } else if (type === 'video' && Array.isArray(list) && list.length > 0) {
+          VIDEOS.length = 0;
+          list.forEach((v, idx) => {
+            const cleaned = cleanMovieFilename(v.title || 'Video');
+            const durSec = Math.max(5, Math.round((Number(v.durationMs) || 120000) / 1000));
+            const fileUrl = encodeNativeFileUrl(v.path);
+            const folderName = v.folder || 'Movies';
+            const sizeNum = parseFloat(v.sizeMb || '0') || 0;
+            const isNonMovieFolder = /^(camera|dcim|whatsapp|screenrecorder|screenshots|snapchat|instagram|status|facebook|reels|shorts|capcut|inshot|kinemaster|vn|recordings|pixellab|canva|picsart)/i.test(folderName);
+            const isRealMovie = !isNonMovieFolder && !isCameraOrClipName(cleaned.title) && (durSec >= 1800 || sizeNum >= 300);
+            const savedMovs = loadSavedMoviePosters();
+            const cachedMov = isRealMovie ? savedMovs[v.path || cleaned.title] : null;
+            let diskPoster = '';
+            if (isRealMovie && window.ClayNative && window.ClayNative.getCachedPosterDataUri) {
+              try { diskPoster = window.ClayNative.getCachedPosterDataUri(cleaned.title) || ''; } catch (e) {}
+            }
+            VIDEOS.push({
+              id: 'nat_v_' + idx,
+              poster: isRealMovie
+                ? (diskPoster || (cachedMov && cachedMov.poster) || v.thumbBase64 || 'user_uploaded_files/ttl=63d/tool_generated/watermarked_img_8137716561361279919.png')
+                : (v.thumbBase64 || ''),
+              title: cleaned.title,
+              channel: folderName + ' Folder',
+              category: folderName,
+              folder: folderName,
+              isMovie: isRealMovie,
+              year: isRealMovie ? (cleaned.year || null) : null,
+              rating: (isRealMovie && cachedMov && cachedMov.rating) ? cachedMov.rating : null,
+              stars: 4,
+              genreTag: (durSec >= 1200 || sizeNum >= 250) ? 'Offline Movie' : 'Offline Video',
+              quality: v.sizeMb ? (v.sizeMb + ' MB') : 'HD MP4',
+              size: v.sizeMb ? (v.sizeMb + ' MB') : 'Offline',
+              duration: formatSecToClock(durSec),
+              durationSec: durSec,
+              views: 'Offline',
+              emoji: '🎬',
+              tagline: folderName.toUpperCase(),
+              audioInfo: 'Device Storage',
+              synopsis: 'Offline video loaded directly from your phone storage (' + (v.path || folderName) + ').',
+              palette: ['#3d7068', '#f28a63', '#162133'],
+              deepBg: '#141a24',
+              fav: false,
+              blobUrl: fileUrl,
+              rawPath: v.path || '',
+              mediaId: Number(v.mediaId || 0),
+              sizeMbNum: sizeNum,
+              savedTimeSec: 0
+            });
+          });
+          if (window.ClayNative && window.ClayNative.getContinueWatchingJson) {
+            try {
+              const cwMap = JSON.parse(window.ClayNative.getContinueWatchingJson() || '{}');
+              VIDEOS.forEach(v => {
+                const savedMs = cwMap[v.rawPath] || cwMap[String(v.mediaId || '')] || 0;
+                if (savedMs > 3000) v.savedTimeSec = Math.floor(savedMs / 1000);
+              });
+            } catch (e) {}
+          }
+          state.currentVideoId = VIDEOS[0].id;
+          renderView();
+          setTimeout(() => fetchAllMoviePosters(true), 600);
+        }
+      } catch (e) {}
+    };
+
+    window.onClayPermissionsUpdated = function () {
+      if (window.ClayNative && window.ClayNative.loadLibrary) {
+        window.ClayNative.loadLibrary('music');
+        window.ClayNative.loadLibrary('video');
+      }
+    };
 
     function syncFromNativeAudioState() {
       if (!window.ClayNative || !window.ClayNative.getNativeAudioStateJson) return;
