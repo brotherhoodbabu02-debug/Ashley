@@ -27,6 +27,7 @@ import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
+import android.media.audiofx.LoudnessEnhancer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
@@ -75,6 +76,7 @@ public class MusicService extends Service {
     private static String currentEqPreset = "Balanced";
     private static Equalizer equalizer = null;
     private static BassBoost bassBoost = null;
+    private static LoudnessEnhancer loudnessEnhancer = null;
 
     public static volatile int index = 0;
     private boolean playWhenReady = false;
@@ -599,6 +601,9 @@ public class MusicService extends Service {
         try {
             if (bassBoost != null) { bassBoost.release(); bassBoost = null; }
         } catch (Exception ignored) { bassBoost = null; }
+        try {
+            if (loudnessEnhancer != null) { loudnessEnhancer.release(); loudnessEnhancer = null; }
+        } catch (Exception ignored) { loudnessEnhancer = null; }
     }
 
     private void applyHardwareEq() {
@@ -606,49 +611,67 @@ public class MusicService extends Service {
             if (!prepared || mediaPlayer == null) return;
             int sessionId = mediaPlayer.getAudioSessionId();
             if (sessionId <= 0) return;
-            if (equalizer == null) {
-                equalizer = new Equalizer(0, sessionId);
-                equalizer.setEnabled(true);
-            }
-            if (bassBoost == null) {
-                bassBoost = new BassBoost(0, sessionId);
-                bassBoost.setEnabled(true);
-            }
-            short bands = equalizer.getNumberOfBands();
-            short[] range = equalizer.getBandLevelRange();
-            short minLv = range[0];
-            short maxLv = range[1];
             String p = currentEqPreset == null ? "balanced" : currentEqPreset.toLowerCase();
-            int[] curve;
-            short bassStr = 0;
-            if (p.contains("bass")) {
-                curve = new int[]{650, 400, 50, 100, 200};
-                bassStr = 750;
-            } else if (p.contains("vocal")) {
-                curve = new int[]{-150, 100, 450, 400, 150};
-                bassStr = 100;
-            } else if (p.contains("pop")) {
-                curve = new int[]{200, 350, 200, 300, 400};
-                bassStr = 350;
-            } else if (p.contains("rock")) {
-                curve = new int[]{450, 250, -100, 300, 500};
-                bassStr = 450;
-            } else if (p.contains("lo-fi") || p.contains("lofi") || p.contains("warm")) {
-                curve = new int[]{350, 250, 100, -150, -300};
-                bassStr = 400;
+            boolean isBalanced = !(p.contains("bass") || p.contains("vocal") || p.contains("pop") || p.contains("rock") || p.contains("lo-fi") || p.contains("lofi") || p.contains("warm"));
+
+            if (isBalanced) {
+                // Bypass Equalizer/BassBoost on Balanced to avoid Android/MIUI -6dB DSP headroom drop
+                try {
+                    if (equalizer != null) { equalizer.setEnabled(false); equalizer.release(); equalizer = null; }
+                } catch (Exception ignored) { equalizer = null; }
+                try {
+                    if (bassBoost != null) { bassBoost.setEnabled(false); bassBoost.release(); bassBoost = null; }
+                } catch (Exception ignored) { bassBoost = null; }
             } else {
-                curve = new int[]{0, 0, 0, 0, 0};
-                bassStr = 0;
-            }
-            for (short b = 0; b < bands; b++) {
-                int target = curve[Math.min(b, curve.length - 1)];
-                short clamped = (short) Math.max(minLv, Math.min(maxLv, target));
-                equalizer.setBandLevel(b, clamped);
-            }
-            try {
-                if (bassBoost.getStrengthSupported()) {
-                    bassBoost.setStrength(bassStr);
+                if (equalizer == null) {
+                    equalizer = new Equalizer(0, sessionId);
+                    equalizer.setEnabled(true);
                 }
+                if (bassBoost == null) {
+                    bassBoost = new BassBoost(0, sessionId);
+                    bassBoost.setEnabled(true);
+                }
+                short bands = equalizer.getNumberOfBands();
+                short[] range = equalizer.getBandLevelRange();
+                short minLv = range[0];
+                short maxLv = range[1];
+                int[] curve;
+                short bassStr = 0;
+                if (p.contains("bass")) {
+                    curve = new int[]{650, 400, 50, 100, 200};
+                    bassStr = 750;
+                } else if (p.contains("vocal")) {
+                    curve = new int[]{-150, 100, 450, 400, 150};
+                    bassStr = 100;
+                } else if (p.contains("pop")) {
+                    curve = new int[]{200, 350, 200, 300, 400};
+                    bassStr = 350;
+                } else if (p.contains("rock")) {
+                    curve = new int[]{450, 250, -100, 300, 500};
+                    bassStr = 450;
+                } else {
+                    curve = new int[]{350, 250, 100, -150, -300};
+                    bassStr = 400;
+                }
+                for (short b = 0; b < bands; b++) {
+                    int target = curve[Math.min(b, curve.length - 1)];
+                    short clamped = (short) Math.max(minLv, Math.min(maxLv, target));
+                    equalizer.setBandLevel(b, clamped);
+                }
+                try {
+                    if (bassBoost.getStrengthSupported()) {
+                        bassBoost.setStrength(bassStr);
+                    }
+                } catch (Exception ignored) {}
+            }
+
+            // Clean loudness normalization so offline MP3s match Spotify/other music players' full volume
+            try {
+                if (loudnessEnhancer == null) {
+                    loudnessEnhancer = new LoudnessEnhancer(sessionId);
+                }
+                loudnessEnhancer.setTargetGain(isBalanced ? 450 : 550);
+                loudnessEnhancer.setEnabled(true);
             } catch (Exception ignored) {}
         } catch (Exception ignored) {}
     }
@@ -711,7 +734,7 @@ public class MusicService extends Service {
         Bitmap bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         float cx = sz * 0.5f, cy = sz * 0.5f;
-        float u = (sz * 0.56f) / 20f;
+        float u = (sz * 0.68f) / 20f;
 
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         fill.setColor(0xFFFFFFFF);
