@@ -5683,13 +5683,35 @@
       }
       const npSheet = document.getElementById('nowPlayingSheet');
       if (npSheet) {
-        let npStartY = 0;
-        npSheet.addEventListener('touchstart', (e) => { if (e.touches && e.touches[0]) npStartY = e.touches[0].clientY; }, { passive: true });
+        let npStartY = 0, npStartX = 0, npCanSwipeClose = false;
+        npSheet.addEventListener('touchstart', (e) => {
+          npCanSwipeClose = false;
+          if (!e.touches || !e.touches[0]) return;
+          const t = e.touches[0];
+          npStartY = t.clientY;
+          npStartX = t.clientX;
+          if (npSheet.scrollTop > 4) return;
+          const target = e.target;
+          if (target && target.closest && target.closest('input, button, [data-np-tab], .overflow-y-auto')) {
+            const scroller = target.closest('.overflow-y-auto');
+            if (scroller && scroller !== npSheet) return;
+            if (target.closest('input, button, [data-np-tab]')) return;
+          }
+          // Allow swipe-down-to-close only on Cover tab or when dragging from top header area
+          if (state.nowPlayingSubTab === 'player' || npStartY < 160) {
+            npCanSwipeClose = true;
+          }
+        }, { passive: true });
         npSheet.addEventListener('touchend', (e) => {
-          if (e.changedTouches && e.changedTouches[0] && (e.changedTouches[0].clientY - npStartY) > 80) {
+          if (!npCanSwipeClose || !e.changedTouches || !e.changedTouches[0]) return;
+          const t = e.changedTouches[0];
+          const dy = t.clientY - npStartY;
+          const dx = Math.abs(t.clientX - npStartX);
+          if (npSheet.scrollTop <= 4 && dy > 110 && dx < dy * 0.7) {
             state.nowPlayingOpen = false;
             renderNowPlayingSheet();
           }
+          npCanSwipeClose = false;
         }, { passive: true });
       }
     })();
