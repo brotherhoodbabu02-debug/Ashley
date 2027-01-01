@@ -1903,7 +1903,14 @@
     }
 
     function updateMiniPlayer() {
+      const mpEl = document.getElementById('miniPlayer');
+      if (window.ClayNative && TRACKS.length === 0) {
+        if (mpEl) mpEl.classList.add('hidden');
+        return;
+      }
+      if (mpEl) mpEl.classList.remove('hidden');
       const cur = getCurrentMedia();
+      if (!cur) return;
       const art = document.getElementById('playerArt');
       art.style.background = cur.grad;
       art.classList.add('overflow-hidden');
@@ -5131,6 +5138,14 @@
             }
           } catch (e) {}
         }
+        try {
+          localStorage.setItem('clayhub_cache_stats', JSON.stringify({
+            stepsToday: state.stepsToday || 0,
+            batteryLevel: state.batteryLevel || 0,
+            unlocksToday: state.unlocksToday || 0,
+            screenTimeMin: state.screenTimeMin || 0
+          }));
+        } catch (e) {}
         if (window.ClayNative.setNativeEqPreset && state.eqPreset) {
           try { window.ClayNative.setNativeEqPreset(state.eqPreset); } catch (e) {}
         }
@@ -5261,6 +5276,14 @@
             });
           });
           if (!TRACKS.some(t => t.id === state.currentTrackId)) state.currentTrackId = TRACKS[0].id;
+          try {
+            const slimM = TRACKS.slice(0, 120).map(x => ({
+              id: x.id, title: x.title, artist: x.artist, album: x.album, folder: x.folder,
+              duration: x.duration, durationSec: x.durationSec, rawPath: x.rawPath, mediaId: x.mediaId,
+              grad: x.grad, fav: x.fav
+            }));
+            localStorage.setItem('clayhub_cache_tracks', JSON.stringify(slimM));
+          } catch (e) {}
           syncFromNativeAudioState();
           updateMiniPlayer();
           renderView();
@@ -5323,6 +5346,15 @@
             } catch (e) {}
           }
           state.currentVideoId = VIDEOS[0].id;
+          try {
+            const slimV = VIDEOS.slice(0, 80).map(x => ({
+              id: x.id, title: x.title, channel: x.channel, category: x.category, folder: x.folder,
+              isMovie: x.isMovie, year: x.year, rating: x.rating, genreTag: x.genreTag, quality: x.quality,
+              size: x.size, duration: x.duration, durationSec: x.durationSec, rawPath: x.rawPath,
+              mediaId: x.mediaId, sizeMbNum: x.sizeMbNum, savedTimeSec: x.savedTimeSec, fav: x.fav
+            }));
+            localStorage.setItem('clayhub_cache_videos', JSON.stringify(slimV));
+          } catch (e) {}
           renderView();
           setTimeout(() => fetchAllMoviePosters(true), 600);
         }
@@ -5495,11 +5527,102 @@
       handleSearch('');
     });
 
+    if (window.ClayNative) {
+      // Wipe fake web-preview demo data BEFORE first paint so real Android APK never flashes preview mode!
+      TRACKS.length = 0;
+      VIDEOS.length = 0;
+      if (typeof APP_USAGE !== 'undefined') APP_USAGE.length = 0;
+      state.stepsToday = 0;
+      state.unlocksToday = 0;
+      state.screenTimeMin = 0;
+      try {
+        const cachedStats = JSON.parse(localStorage.getItem('clayhub_cache_stats') || 'null');
+        if (cachedStats) {
+          state.stepsToday = Number(cachedStats.stepsToday) || 0;
+          state.batteryLevel = Number(cachedStats.batteryLevel) || state.batteryLevel;
+          state.unlocksToday = Number(cachedStats.unlocksToday) || 0;
+          state.screenTimeMin = Number(cachedStats.screenTimeMin) || 0;
+        }
+        if (window.ClayNative.getBatteryLevel) {
+          const b = Number(window.ClayNative.getBatteryLevel());
+          if (!isNaN(b) && b > 0) state.batteryLevel = b;
+        }
+        if (window.ClayNative.getStepCount) {
+          const stp = Number(window.ClayNative.getStepCount());
+          if (!isNaN(stp) && stp >= 0) state.stepsToday = stp;
+        }
+        const cachedM = JSON.parse(localStorage.getItem('clayhub_cache_tracks') || '[]');
+        if (Array.isArray(cachedM) && cachedM.length > 0) {
+          cachedM.forEach((x, idx) => {
+            TRACKS.push({
+              id: x.id || ('nat_m_' + idx),
+              title: x.title || 'Track',
+              artist: x.artist || 'Offline Library',
+              album: x.album || 'Phone Music',
+              folder: x.folder || 'Music',
+              duration: x.duration || '3:00',
+              durationSec: x.durationSec || 180,
+              genre: 'Offline',
+              plays: 'Offline',
+              artUrl: '',
+              cover: '',
+              grad: x.grad || GRADIENTS_POOL[idx % GRADIENTS_POOL.length],
+              emoji: '🎵',
+              gradient: 'linear-gradient(135deg, #2b4c59 0%, #629f95 55%, #f28a63 100%)',
+              accent: '#f28a63',
+              fav: !!x.fav,
+              blobUrl: encodeNativeFileUrl(x.rawPath || ''),
+              rawPath: x.rawPath || '',
+              mediaId: Number(x.mediaId || 0),
+              chords: [[261.63,329.63,392.00,493.88]],
+              bpm: 88
+            });
+          });
+          state.currentTrackId = TRACKS[0].id;
+        }
+        const cachedV = JSON.parse(localStorage.getItem('clayhub_cache_videos') || '[]');
+        if (Array.isArray(cachedV) && cachedV.length > 0) {
+          cachedV.forEach((x, idx) => {
+            VIDEOS.push({
+              id: x.id || ('nat_v_' + idx),
+              poster: '',
+              title: x.title || 'Video',
+              channel: x.channel || 'Movies Folder',
+              category: x.category || 'Movies',
+              folder: x.folder || 'Movies',
+              isMovie: !!x.isMovie,
+              year: x.year || null,
+              rating: x.rating || null,
+              stars: 4,
+              genreTag: x.genreTag || 'Offline Video',
+              quality: x.quality || 'HD',
+              size: x.size || 'Offline',
+              duration: x.duration || '0:00',
+              durationSec: x.durationSec || 0,
+              views: 'Offline',
+              emoji: '🎬',
+              tagline: (x.folder || 'MOVIES').toUpperCase(),
+              audioInfo: 'Device Storage',
+              synopsis: '',
+              palette: ['#3d7068', '#f28a63', '#162133'],
+              deepBg: '#141a24',
+              fav: !!x.fav,
+              blobUrl: encodeNativeFileUrl(x.rawPath || ''),
+              rawPath: x.rawPath || '',
+              mediaId: Number(x.mediaId || 0),
+              sizeMbNum: x.sizeMbNum || 0,
+              savedTimeSec: x.savedTimeSec || 0
+            });
+          });
+          state.currentVideoId = VIDEOS[0].id;
+        }
+      } catch (e) {}
+    }
     renderNavs();
     renderView();
     updateMiniPlayer();
     updateNotifBadge();
-    if (window.ClayNative) { setTimeout(() => syncNativeAndroidData(false), 350); }
+    if (window.ClayNative) { syncNativeAndroidData(false); }
   </script>
 </body>
 </html>
