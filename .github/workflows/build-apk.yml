@@ -67,6 +67,7 @@ jobs:
               'android.permission.INTERNET',
               'android.permission.READ_MEDIA_AUDIO',
               'android.permission.READ_MEDIA_VIDEO',
+              'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
               'android.permission.READ_EXTERNAL_STORAGE',
               'android.permission.ACTIVITY_RECOGNITION',
               'android.permission.PACKAGE_USAGE_STATS',
@@ -80,16 +81,20 @@ jobs:
           inject = ''
           for p in perms:
               if p not in xml:
-                  if p in ('android.permission.PACKAGE_USAGE_STATS', 'android.permission.QUERY_ALL_PACKAGES'):
+                  if p == 'android.permission.READ_EXTERNAL_STORAGE':
+                      inject += f'    <uses-permission android:name="{p}" android:maxSdkVersion="32" />\n'
+                  elif p in ('android.permission.PACKAGE_USAGE_STATS', 'android.permission.QUERY_ALL_PACKAGES'):
                       inject += f'    <uses-permission android:name="{p}" tools:ignore="ProtectedPermissions" />\n'
                   else:
                       inject += f'    <uses-permission android:name="{p}" />\n'
+          if '<queries>' not in xml:
+              inject += '    <queries><intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent></queries>\n'
 
           if 'xmlns:tools=' not in xml and 'tools:ignore' in inject:
               xml = xml.replace('<manifest ', '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
 
           xml = xml.replace('<application', inject + '\n    <application', 1)
-          svc = '        <service android:name=".MusicService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n        <activity android:name=".VideoPlayerActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" android:supportsPictureInPicture="true" android:screenOrientation="sensor" android:theme="@style/Theme.AppCompat.NoActionBar" android:exported="false" />\n    </application>'
+          svc = '        <service android:name=".MusicService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n        <activity android:name=".VideoPlayerActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" android:supportsPictureInPicture="true" android:screenOrientation="fullUser" android:theme="@style/Theme.AppCompat.NoActionBar" android:exported="false" />\n    </application>'
           if 'MusicService' not in xml:
               xml = xml.replace('</application>', svc, 1)
           with open(manifest_path, 'w', encoding='utf-8') as f:
