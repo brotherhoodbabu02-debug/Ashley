@@ -1100,6 +1100,7 @@
         .replace(/\s{2,}/g, ' ')
         .trim();
     }
+    const hdCoverCycleIdx = {};
     async function fetchHdAlbumCover(albumName, silent = false) {
       const q = cleanAlbumQuery(albumName);
       if (!q || q.toLowerCase() === 'download' || q.toLowerCase() === 'music' || q.toLowerCase() === 'phone music') {
@@ -1107,17 +1108,75 @@
         return false;
       }
       try {
-        if (!silent) showToast('✨ Fetching official HD cover for ' + q + '...');
-        const url = 'https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&entity=album&country=IN&limit=3';
-        const res = await fetch(url);
-        if (!res.ok) throw new Error('iTunes API error');
-        const data = await res.json();
-        const hit = (data.results || []).find(r => r.artworkUrl100);
-        if (hit && hit.artworkUrl100) {
-          const hdUrl = hit.artworkUrl100.replace(/100x100bb/i, '600x600bb');
-          saveAlbumCoverOverride(albumName, hdUrl);
+        const yearMatch = String(albumName || '').match(/\b(19\d{2}|20\d{2})\b/);
+        const targetYear = yearMatch ? yearMatch[1] : '';
+        const albumTracks = TRACKS.filter(t => (t.album || 'Single Tracks') === albumName);
+        const firstTrack = albumTracks[0] || null;
+        const firstTrackTitle = firstTrack ? cleanAlbumQuery(firstTrack.title || '') : '';
+        const artistTokens = albumTracks
+          .map(t => String(t.artist || '').toLowerCase())
+          .join(' ')
+          .split(/[^a-z]+/)
+          .filter(w => w.length >= 4 && w !== 'offline' && w !== 'library' && w !== 'unknown');
+
+        if (!silent) showToast('✨ Matching exact HD cover for ' + albumName + '...');
+        const candidates = [];
+        const addResults = (arr, isSongHit) => {
+          (arr || []).forEach(r => {
+            if (!r || !r.artworkUrl100) return;
+            const hdUrl = r.artworkUrl100.replace(/100x100bb/i, '600x600bb');
+            if (candidates.some(c => c.hdUrl === hdUrl)) return;
+            const col = String(r.collectionName || '').toLowerCase();
+            const trk = String(r.trackName || '').toLowerCase();
+            const art = String(r.artistName || '').toLowerCase();
+            const gen = String(r.primaryGenreName || '').toLowerCase();
+            const relYear = String(r.releaseDate || '').slice(0, 4);
+            let score = isSongHit ? 15 : 10;
+            if (targetYear) {
+              if (relYear === targetYear) score += 65;
+              else if (relYear) score -= 25;
+            }
+            if (col.includes('telugu') || gen.includes('telugu') || gen.includes('tollywood')) score += 45;
+            if (col.includes(q.toLowerCase())) score += 20;
+            if (firstTrackTitle && trk.includes(firstTrackTitle.toLowerCase().slice(0, 8))) score += 40;
+            for (const tok of artistTokens) {
+              if (art.includes(tok)) { score += 30; break; }
+            }
+            candidates.push({ hdUrl, score, relYear, col: r.collectionName || q });
+          });
+        };
+
+        // 1. Song + Album search (best for distinguishing Telugu Premam vs Malayalam Premam!)
+        if (firstTrackTitle && firstTrackTitle.length >= 3) {
+          try {
+            const r1 = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(q + ' ' + firstTrackTitle) + '&entity=song&country=IN&limit=8');
+            if (r1.ok) addResults((await r1.json()).results, true);
+          } catch (e) {}
+        }
+        // 2. Album + Year search
+        try {
+          const term2 = targetYear ? (q + ' ' + targetYear) : q;
+          const r2 = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(term2) + '&entity=album&country=IN&limit=12');
+          if (r2.ok) addResults((await r2.json()).results, false);
+        } catch (e) {}
+        // 3. Telugu-weighted fallback if year was present or few results
+        if (candidates.length < 3) {
+          try {
+            const r3 = await fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(q + ' Telugu') + '&entity=album&country=IN&limit=6');
+            if (r3.ok) addResults((await r3.json()).results, false);
+          } catch (e) {}
+        }
+
+        candidates.sort((a, b) => b.score - a.score);
+        if (candidates.length > 0) {
+          const prevIdx = silent ? 0 : (hdCoverCycleIdx[albumName] || 0);
+          const pickIdx = prevIdx % Math.min(candidates.length, 5);
+          if (!silent) hdCoverCycleIdx[albumName] = pickIdx + 1;
+          const chosen = candidates[pickIdx];
+          saveAlbumCoverOverride(albumName, chosen.hdUrl);
           if (!silent) {
-            showToast('✅ Clean 600x600 HD cover updated for ' + albumName);
+            const yrTag = chosen.relYear ? (' (' + chosen.relYear + ')') : '';
+            showToast('✅ HD cover updated: ' + chosen.col + yrTag + (candidates.length > 1 ? ' (Tap again for next)' : ''));
             renderView();
             updateMiniPlayer();
           }
