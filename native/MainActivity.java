@@ -4,7 +4,10 @@ import android.Manifest;
 import android.app.AppOpsManager;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStats;
+import android.app.usage.NetworkStats;
+import android.app.usage.NetworkStatsManager;
 import android.app.usage.UsageStatsManager;
+import android.net.ConnectivityManager;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
@@ -198,9 +201,10 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
             int baseSteps = prefs.getInt("base", -1);
             if (!today.equals(savedDay) || baseSteps < 0 || totalSinceBoot < baseSteps) {
                 baseSteps = totalSinceBoot;
-                prefs.edit().putString("day", today).putInt("base", baseSteps).apply();
+                prefs.edit().putString("day", today).putInt("base", baseSteps).putInt("today_steps", 0).apply();
             }
             currentStepsToday = Math.max(0, totalSinceBoot - baseSteps);
+            prefs.edit().putString("day", today).putInt("today_steps", currentStepsToday).apply();
         }
     }
 
@@ -558,6 +562,17 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
 
         @JavascriptInterface
         public int getStepsToday() {
+            try {
+                String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+                SharedPreferences prefs = ctx.getSharedPreferences("clayhub_steps", MODE_PRIVATE);
+                String savedDay = prefs.getString("day", "");
+                if (!today.equals(savedDay)) {
+                    currentStepsToday = 0;
+                    return 0;
+                }
+                int saved = prefs.getInt("today_steps", 0);
+                if (currentStepsToday == 0 && saved > 0) currentStepsToday = saved;
+            } catch (Exception ignored) {}
             return currentStepsToday;
         }
 
@@ -640,34 +655,117 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                     }
                 }
 
+                // Real per-app Mobile & Wi-Fi data usage from today 00:00 -> now via NetworkStatsManager
+                Map<Integer, Long> uidMobileBytes = new HashMap<>();
+                Map<Integer, Long> uidWifiBytes = new HashMap<>();
+                long totalMobileBytes = 0L;
+                long totalWifiBytes = 0L;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    try {
+                        NetworkStatsManager nsm = (NetworkStatsManager) ctx.getSystemService(Context.NETWORK_STATS_SERVICE);
+                        if (nsm != null) {
+                            int[] netTypes = new int[]{ ConnectivityManager.TYPE_MOBILE, ConnectivityManager.TYPE_WIFI };
+                            for (int nt : netTypes) {
+                                try {
+                                    NetworkStats ns = nsm.querySummary(nt, null, start, end);
+                                    if (ns != null) {
+                                        NetworkStats.Bucket bkt = new NetworkStats.Bucket();
+                                        while (ns.hasNextBucket()) {
+                                            ns.getNextBucket(bkt);
+                                            long bytes = bkt.getRxBytes() + bkt.getTxBytes();
+                                            if (bytes <= 0) continue;
+                                            int uid = bkt.getUid();
+                                            if (nt == ConnectivityManager.TYPE_MOBILE) {
+                                                totalMobileBytes += bytes;
+                                                uidMobileBytes.put(uid, uidMobileBytes.getOrDefault(uid, 0L) + bytes);
+                                            } else {
+                                                totalWifiBytes += bytes;
+                                                uidWifiBytes.put(uid, uidWifiBytes.getOrDefault(uid, 0L) + bytes);
+                                            }
+                                        }
+                                        ns.close();
+                                    }
+                                } catch (Exception ignored) {}
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+
                 List<String> pkgs = new ArrayList<>(pkgTimeMs.keySet());
                 Collections.sort(pkgs, (a, b) -> Long.compare(pkgTimeMs.get(b), pkgTimeMs.get(a)));
 
                 PackageManager pm = ctx.getPackageManager();
                 int count = 0;
                 for (String pkg : pkgs) {
-                    if (count >= 10) break;
+                    if (count >= 12) break;
                     if (pkg.contains("launcher") || pkg.equals("com.android.systemui")) continue;
                     String label = pkg;
+                    int uid = -1;
                     try {
                         ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
                         label = pm.getApplicationLabel(ai).toString();
+                        uid = ai.uid;
                     } catch (Exception ignored) {}
 
                     long msVal = pkgTimeMs.get(pkg);
                     int mins = (int) Math.max(1, msVal / 60000L);
+                    double mMb = uid >= 0 ? Math.round((uidMobileBytes.getOrDefault(uid, 0L) / 1048576.0) * 10.0) / 10.0 : 0.0;
+                    double wMb = uid >= 0 ? Math.round((uidWifiBytes.getOrDefault(uid, 0L) / 1048576.0) * 10.0) / 10.0 : 0.0;
                     JSONObject obj = new JSONObject();
                     obj.put("pkg", pkg);
                     obj.put("name", label);
                     obj.put("minutes", mins);
                     obj.put("opens", pkgOpens.getOrDefault(pkg, 1));
+                    obj.put("mobileMb", mMb);
+                    obj.put("wifiMb", wMb);
+                    obj.put("dataMb", Math.round((mMb + wMb) * 10.0) / 10.0);
                     obj.put("icon", pickEmojiForApp(label));
                     appsArr.put(obj);
                     count++;
                 }
 
+                // Top apps by real data usage today
+                JSONArray dataAppsArr = new JSONArray();
+                Map<Integer, Long> uidTotalBytes = new HashMap<>();
+                for (Map.Entry<Integer, Long> e : uidMobileBytes.entrySet()) {
+                    uidTotalBytes.put(e.getKey(), uidTotalBytes.getOrDefault(e.getKey(), 0L) + e.getValue());
+                }
+                for (Map.Entry<Integer, Long> e : uidWifiBytes.entrySet()) {
+                    uidTotalBytes.put(e.getKey(), uidTotalBytes.getOrDefault(e.getKey(), 0L) + e.getValue());
+                }
+                List<Integer> uids = new ArrayList<>(uidTotalBytes.keySet());
+                Collections.sort(uids, (a, b) -> Long.compare(uidTotalBytes.get(b), uidTotalBytes.get(a)));
+                int dCount = 0;
+                for (int uid : uids) {
+                    if (dCount >= 10) break;
+                    if (uid < 10000) continue;
+                    String[] pNames = pm.getPackagesForUid(uid);
+                    if (pNames == null || pNames.length == 0) continue;
+                    String pkg = pNames[0];
+                    String label = pkg;
+                    try {
+                        ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                        label = pm.getApplicationLabel(ai).toString();
+                    } catch (Exception ignored) {}
+                    double mMb = Math.round((uidMobileBytes.getOrDefault(uid, 0L) / 1048576.0) * 10.0) / 10.0;
+                    double wMb = Math.round((uidWifiBytes.getOrDefault(uid, 0L) / 1048576.0) * 10.0) / 10.0;
+                    if (mMb + wMb < 0.1) continue;
+                    JSONObject dobj = new JSONObject();
+                    dobj.put("pkg", pkg);
+                    dobj.put("name", label);
+                    dobj.put("mobileMb", mMb);
+                    dobj.put("wifiMb", wMb);
+                    dobj.put("icon", pickEmojiForApp(label));
+                    dataAppsArr.put(dobj);
+                    dCount++;
+                }
+
+                result.put("dateKey", new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date()));
                 result.put("unlocks", unlocks);
+                result.put("totalMobileMb", Math.round((totalMobileBytes / 1048576.0) * 10.0) / 10.0);
+                result.put("totalWifiMb", Math.round((totalWifiBytes / 1048576.0) * 10.0) / 10.0);
                 result.put("apps", appsArr);
+                result.put("dataApps", dataAppsArr);
             } catch (Exception ignored) {}
             return result.toString();
         }
