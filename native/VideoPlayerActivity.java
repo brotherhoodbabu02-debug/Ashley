@@ -134,7 +134,9 @@ public class VideoPlayerActivity extends AppCompatActivity {
         @Override
         public void run() {
             updateProgressUi();
-            handler.postDelayed(this, 400);
+            if (player != null && player.isPlaying()) {
+                handler.postDelayed(this, 400);
+            }
         }
     };
 
@@ -372,7 +374,12 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 if (playPauseBtn != null) {
                     playPauseBtn.setIconType(isPlaying ? "pause" : "play");
                 }
-                if (isPlaying) scheduleAutoHideHud();
+                handler.removeCallbacks(progressTask);
+                updateProgressUi();
+                if (isPlaying) {
+                    handler.postDelayed(progressTask, 400);
+                    scheduleAutoHideHud();
+                }
             }
 
             @Override

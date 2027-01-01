@@ -190,9 +190,9 @@ public class MusicService extends Service {
         } catch (Exception ignored) {}
     }
 
-    private void requestPlaybackAudioFocus() {
+    private int requestPlaybackAudioFocus() {
         try {
-            if (audioManager == null) return;
+            if (audioManager == null) return AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 AudioAttributes attrs = new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -203,11 +203,13 @@ public class MusicService extends Service {
                     .setAcceptsDelayedFocusGain(true)
                     .setOnAudioFocusChangeListener(focusListener)
                     .build();
-                audioManager.requestAudioFocus(focusRequest);
+                return audioManager.requestAudioFocus(focusRequest);
             } else {
-                audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+                return audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            return AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        }
     }
 
     private void abandonPlaybackAudioFocus() {
@@ -530,8 +532,15 @@ public class MusicService extends Service {
                 mp.setVolume(vol, vol);
                 if (startSec > 0) mp.seekTo(startSec * 1000);
                 if (playWhenReady) {
-                    requestPlaybackAudioFocus();
-                    mp.start();
+                    int af = requestPlaybackAudioFocus();
+                    if (af == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                        mp.start();
+                    } else if (af == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) {
+                        resumeOnGain = true;
+                        playWhenReady = false;
+                    } else {
+                        playWhenReady = false;
+                    }
                 }
                 applyHardwareEq();
                 updateMediaSessionMetadata();

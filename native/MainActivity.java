@@ -114,6 +114,9 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
     @Override
     public void onDestroy() {
         MusicService.listener = null;
+        try {
+            if (sensorManager != null) sensorManager.unregisterListener(this);
+        } catch (Exception ignored) {}
         io.shutdownNow();
         super.onDestroy();
     }
@@ -557,7 +560,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                     return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
                 }
             } catch (Exception ignored) {}
-            return 72;
+            return -1;
         }
 
         @JavascriptInterface
