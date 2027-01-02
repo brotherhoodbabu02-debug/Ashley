@@ -73,15 +73,8 @@ import java.util.Map;
 public class MainActivity extends BridgeActivity implements SensorEventListener {
 
     private static final int REQ_PERMS = 1001;
-    private static final int REQ_ACTIVITY_PERM = 1002;
     private SensorManager sensorManager;
     private int currentStepsToday = 0;
-    private boolean stepSensorRegistered = false;
-    private String activeStepSensorMode = "none";
-    private float accelGravity = 9.81f;
-    private float accelFiltered = 0f;
-    private long lastAccelStepMs = 0L;
-    private long lastJsStepPushMs = 0L;
     private final java.util.concurrent.ExecutorService io = java.util.concurrent.Executors.newFixedThreadPool(3);
 
     @Override
@@ -135,7 +128,6 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         MusicService.listener = null;
         try {
             if (sensorManager != null) sensorManager.unregisterListener(this);
-            stepSensorRegistered = false;
         } catch (Exception ignored) {}
         io.shutdownNow();
         super.onDestroy();
@@ -165,7 +157,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
-        if (code == REQ_PERMS || code == REQ_ACTIVITY_PERM) {
+        if (code == REQ_PERMS) {
             initStepSensor();
             if (this.bridge != null && this.bridge.getWebView() != null) {
                 runOnUiThread(() -> {
@@ -180,11 +172,6 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
     @Override
     public void onResume() {
         super.onResume();
-        if (!stepSensorRegistered || "no_permission".equals(activeStepSensorMode)) {
-            initStepSensor();
-        } else if (sensorManager != null) {
-            try { sensorManager.flush(this); } catch (Exception ignored) {}
-        }
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().postDelayed(() -> {
                 if (this.bridge != null && this.bridge.getWebView() != null) {
@@ -228,131 +215,32 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         }
     }
 
-    private boolean hasActivityRecognitionPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true;
-        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED;
-    }
-
     private void initStepSensor() {
         try {
-            if (sensorManager != null && stepSensorRegistered) {
-                try { sensorManager.unregisterListener(this); } catch (Exception ignored) {}
-                stepSensorRegistered = false;
-            }
             sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
-            if (sensorManager == null) {
-                activeStepSensorMode = "none";
-                return;
-            }
-            Sensor stepCounter = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
-            Sensor stepDetector = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR);
-            boolean hasPerm = hasActivityRecognitionPermission();
-
-            if (stepCounter != null) {
-                if (!hasPerm) {
-                    activeStepSensorMode = "no_permission";
-                    return;
-                }
-                boolean ok = sensorManager.registerListener(this, stepCounter, SensorManager.SENSOR_DELAY_UI, 0);
-                if (ok) {
-                    stepSensorRegistered = true;
-                    activeStepSensorMode = "counter";
-                    try { sensorManager.flush(this); } catch (Exception ignored) {}
-                    return;
+            if (sensorManager != null) {
+                Sensor stepSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
+                if (stepSensor != null) {
+                    sensorManager.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_UI);
                 }
             }
-            if (stepDetector != null) {
-                if (!hasPerm) {
-                    activeStepSensorMode = "no_permission";
-                    return;
-                }
-                boolean ok = sensorManager.registerListener(this, stepDetector, SensorManager.SENSOR_DELAY_UI, 0);
-                if (ok) {
-                    stepSensorRegistered = true;
-                    activeStepSensorMode = "detector";
-                    return;
-                }
-            }
-            Sensor accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-            if (accel != null) {
-                boolean ok = sensorManager.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI);
-                if (ok) {
-                    stepSensorRegistered = true;
-                    activeStepSensorMode = "accel";
-                    return;
-                }
-            }
-            activeStepSensorMode = "none";
-        } catch (Exception ignored) {
-            activeStepSensorMode = "none";
-        }
-    }
-
-    private void incrementStepAndSave() {
-        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
-        SharedPreferences prefs = getSharedPreferences("clayhub_steps", MODE_PRIVATE);
-        String savedDay = prefs.getString("day", "");
-        if (!today.equals(savedDay)) {
-            currentStepsToday = 0;
-            prefs.edit().putString("day", today).putInt("today_steps", 0).apply();
-        } else if (currentStepsToday == 0) {
-            currentStepsToday = prefs.getInt("today_steps", 0);
-        }
-        currentStepsToday++;
-        prefs.edit().putString("day", today).putInt("today_steps", currentStepsToday).apply();
-        pushStepsToWeb(currentStepsToday);
-    }
-
-    private void pushStepsToWeb(final int steps) {
-        long now = System.currentTimeMillis();
-        if (now - lastJsStepPushMs < 400L) return;
-        lastJsStepPushMs = now;
-        if (this.bridge != null && this.bridge.getWebView() != null) {
-            runOnUiThread(() -> {
-                if (this.bridge != null && this.bridge.getWebView() != null) {
-                    this.bridge.getWebView().evaluateJavascript(
-                        "if(window.onClayStepsUpdated){window.onClayStepsUpdated(" + steps + ");}", null
-                    );
-                }
-            });
-        }
+        } catch (Exception ignored) {}
     }
 
     @Override
     public void onSensorChanged(SensorEvent event) {
-        if (event == null || event.sensor == null || event.values == null || event.values.length == 0) return;
-        int type = event.sensor.getType();
-        if (type == Sensor.TYPE_STEP_COUNTER) {
+        if (event.sensor.getType() == Sensor.TYPE_STEP_COUNTER && event.values.length > 0) {
             int totalSinceBoot = (int) event.values[0];
             String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
             SharedPreferences prefs = getSharedPreferences("clayhub_steps", MODE_PRIVATE);
             String savedDay = prefs.getString("day", "");
             int baseSteps = prefs.getInt("base", -1);
-            int prevSteps = currentStepsToday;
             if (!today.equals(savedDay) || baseSteps < 0 || totalSinceBoot < baseSteps) {
                 baseSteps = totalSinceBoot;
                 prefs.edit().putString("day", today).putInt("base", baseSteps).putInt("today_steps", 0).apply();
             }
             currentStepsToday = Math.max(0, totalSinceBoot - baseSteps);
             prefs.edit().putString("day", today).putInt("today_steps", currentStepsToday).apply();
-            if (currentStepsToday != prevSteps) {
-                pushStepsToWeb(currentStepsToday);
-            }
-        } else if (type == Sensor.TYPE_STEP_DETECTOR) {
-            incrementStepAndSave();
-        } else if (type == Sensor.TYPE_ACCELEROMETER && event.values.length >= 3) {
-            float x = event.values[0];
-            float y = event.values[1];
-            float z = event.values[2];
-            float mag = (float) Math.sqrt(x * x + y * y + z * z);
-            accelGravity = 0.9f * accelGravity + 0.1f * mag;
-            float delta = mag - accelGravity;
-            accelFiltered = 0.6f * accelFiltered + 0.4f * delta;
-            long now = System.currentTimeMillis();
-            if (accelFiltered > 2.2f && (now - lastAccelStepMs) > 350L) {
-                lastAccelStepMs = now;
-                incrementStepAndSave();
-            }
         }
     }
 
@@ -679,28 +567,8 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         public boolean hasUsagePermission() {
             try {
                 AppOpsManager appOps = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
-                if (appOps != null) {
-                    int mode;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        mode = appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.getPackageName());
-                    } else {
-                        mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.getPackageName());
-                    }
-                    if (mode == AppOpsManager.MODE_ALLOWED) return true;
-                    if (mode == AppOpsManager.MODE_DEFAULT) {
-                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.PACKAGE_USAGE_STATS) == PackageManager.PERMISSION_GRANTED) {
-                            return true;
-                        }
-                    }
-                }
-                // Fallback probe for MIUI/OEM ROMs where AppOps lags behind actual grant state
-                UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
-                if (usm != null) {
-                    long now = System.currentTimeMillis();
-                    List<UsageStats> probe = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 86400000L, now);
-                    if (probe != null && !probe.isEmpty()) return true;
-                }
-                return false;
+                int mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.getPackageName());
+                return mode == AppOpsManager.MODE_ALLOWED;
             } catch (Exception e) {
                 return false;
             }
@@ -751,9 +619,6 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         @JavascriptInterface
         public int getStepsToday() {
             try {
-                if (sensorManager != null && stepSensorRegistered) {
-                    try { sensorManager.flush(MainActivity.this); } catch (Exception ignored) {}
-                }
                 String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
                 SharedPreferences prefs = ctx.getSharedPreferences("clayhub_steps", MODE_PRIVATE);
                 String savedDay = prefs.getString("day", "");
@@ -762,39 +627,9 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                     return 0;
                 }
                 int saved = prefs.getInt("today_steps", 0);
-                if (saved > currentStepsToday) currentStepsToday = saved;
+                if (currentStepsToday == 0 && saved > 0) currentStepsToday = saved;
             } catch (Exception ignored) {}
             return currentStepsToday;
-        }
-
-        @JavascriptInterface
-        public String getStepSensorStatus() {
-            if (!hasActivityRecognitionPermission() && "no_permission".equals(activeStepSensorMode)) {
-                return "no_permission";
-            }
-            return activeStepSensorMode != null ? activeStepSensorMode : "none";
-        }
-
-        @JavascriptInterface
-        public void requestActivityPermission() {
-            runOnUiThread(() -> {
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasActivityRecognitionPermission()) {
-                        SharedPreferences p = getSharedPreferences("clayhub_steps", MODE_PRIVATE);
-                        boolean askedBefore = p.getBoolean("asked_activity_perm", false);
-                        if (!askedBefore || ActivityCompat.shouldShowRequestPermissionRationale(MainActivity.this, Manifest.permission.ACTIVITY_RECOGNITION)) {
-                            p.edit().putBoolean("asked_activity_perm", true).apply();
-                            ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.ACTIVITY_RECOGNITION}, REQ_ACTIVITY_PERM);
-                        } else {
-                            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                            intent.setData(Uri.fromParts("package", getPackageName(), null));
-                            startActivity(intent);
-                        }
-                    } else {
-                        initStepSensor();
-                    }
-                } catch (Exception ignored) {}
-            });
         }
 
         @JavascriptInterface
