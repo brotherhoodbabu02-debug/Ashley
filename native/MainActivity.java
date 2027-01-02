@@ -112,8 +112,6 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
             wv.setVerticalScrollBarEnabled(false);
             wv.setHorizontalScrollBarEnabled(false);
             wv.setHapticFeedbackEnabled(true);
-            wv.setLongClickable(false);
-            wv.setOnLongClickListener(v -> true);
         }
 
         requestRuntimePermissions();
@@ -1426,43 +1424,75 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                     return out.toString();
                 }
 
-                String enc = URLEncoder.encode(q, "UTF-8").replace("+", "%20");
-                char first = Character.toLowerCase(q.charAt(0));
-                if (first < 'a' || first > 'z') first = 'x';
-                String imdbUrl = "https://v3.sg.media-imdb.com/suggestion/" + first + "/" + enc + ".json";
-                String body = httpGetText(imdbUrl);
-                if (!body.isEmpty()) {
+                int targetYear = -1;
+                java.util.regex.Matcher ym = java.util.regex.Pattern.compile("\\b(19\\d{2}|20\\d{2})\\b").matcher(q);
+                if (ym.find()) {
+                    try { targetYear = Integer.parseInt(ym.group(1)); } catch (Exception ignored) {}
+                }
+                String cleanTitle = q.replaceAll("\\b(19\\d{2}|20\\d{2}|telugu|tamil|hindi|malayalam|kannada|movie|hd|1080p|720p|480p|webrip|hdrip|dvdrip|bluray|x264|hevc|esub|dual\\s*audio)\\b", " ")
+                    .replaceAll("[^a-zA-Z0-9\\s]", " ").replaceAll("\\s+", " ").trim();
+                if (cleanTitle.isEmpty()) cleanTitle = q;
+                String normTarget = cleanTitle.toLowerCase(Locale.US);
+
+                String[] searchQueries = (targetYear > 0)
+                    ? new String[]{ cleanTitle + " " + targetYear, cleanTitle }
+                    : new String[]{ cleanTitle + " Telugu", cleanTitle };
+
+                JSONObject bestItem = null;
+                int bestScore = Integer.MIN_VALUE;
+                for (String sq : searchQueries) {
+                    String encSq = URLEncoder.encode(sq, "UTF-8").replace("+", "%20");
+                    char first = Character.toLowerCase(sq.charAt(0));
+                    if (first < 'a' || first > 'z') first = 'x';
+                    String imdbUrl = "https://v3.sg.media-imdb.com/suggestion/" + first + "/" + encSq + ".json";
+                    String body = httpGetText(imdbUrl);
+                    if (body.isEmpty()) continue;
                     JSONObject root = new JSONObject(body);
                     JSONArray list = root.optJSONArray("d");
-                    if (list != null) {
-                        JSONObject bestItem = null;
-                        for (int i = 0; i < list.length(); i++) {
-                            JSONObject item = list.optJSONObject(i);
-                            if (item == null || item.optJSONObject("i") == null) continue;
-                            String qid = item.optString("qid", "");
-                            if ("movie".equalsIgnoreCase(qid) || "tvMovie".equalsIgnoreCase(qid)) {
-                                bestItem = item;
-                                break;
-                            }
-                            if (bestItem == null) bestItem = item;
+                    if (list == null) continue;
+                    for (int i = 0; i < list.length(); i++) {
+                        JSONObject item = list.optJSONObject(i);
+                        if (item == null || item.optJSONObject("i") == null) continue;
+                        String qid = item.optString("qid", "");
+                        if (!"movie".equalsIgnoreCase(qid) && !"tvMovie".equalsIgnoreCase(qid) && !"tvSeries".equalsIgnoreCase(qid) && !"tvMiniSeries".equalsIgnoreCase(qid)) continue;
+                        String label = item.optString("l", "").toLowerCase(Locale.US).replaceAll("[^a-z0-9\\s]", " ").replaceAll("\\s+", " ").trim();
+                        int y = item.optInt("y", 0);
+                        int score = 0;
+                        if (label.equals(normTarget)) score += 120;
+                        else if (label.startsWith(normTarget) || normTarget.startsWith(label)) score += 60;
+                        else if (label.contains(normTarget)) score += 30;
+                        if ("movie".equalsIgnoreCase(qid) || "tvMovie".equalsIgnoreCase(qid)) score += 25;
+                        if (targetYear > 0 && y > 0) {
+                            int diff = Math.abs(y - targetYear);
+                            if (diff == 0) score += 160;
+                            else if (diff == 1) score += 70;
+                            else if (diff > 3) score -= 90;
+                        } else if (y >= 2020) {
+                            score += 35;
                         }
-                        if (bestItem != null) {
-                            JSONObject item = bestItem;
-                            JSONObject img = item.optJSONObject("i");
-                            if (img != null) {
-                                String imgUrl = img.optString("imageUrl", "");
-                                if (!imgUrl.isEmpty()) {
-                                    if (imgUrl.contains("._V1_.")) {
-                                        imgUrl = imgUrl.replace("._V1_.", "._V1_UX800.");
-                                    }
-                                    String localDataUri = downloadAndCachePoster(imgUrl, q);
-                                    out.put("poster", localDataUri);
-                                    out.put("title", item.optString("l", q));
-                                    out.put("year", item.optInt("y", 2026));
-                                    out.put("cached", true);
-                                    return out.toString();
-                                }
+                        if (sq.endsWith("Telugu")) score += 45;
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestItem = item;
+                        }
+                    }
+                    if (bestItem != null && bestScore >= 140) break;
+                }
+                String enc = URLEncoder.encode(cleanTitle, "UTF-8").replace("+", "%20");
+                if (bestItem != null) {
+                    JSONObject img = bestItem.optJSONObject("i");
+                    if (img != null) {
+                        String imgUrl = img.optString("imageUrl", "");
+                        if (!imgUrl.isEmpty()) {
+                            if (imgUrl.contains("._V1_.")) {
+                                imgUrl = imgUrl.replace("._V1_.", "._V1_UX800.");
                             }
+                            String localDataUri = downloadAndCachePoster(imgUrl, q);
+                            out.put("poster", localDataUri);
+                            out.put("title", bestItem.optString("l", q));
+                            out.put("year", bestItem.optInt("y", 2026));
+                            out.put("cached", true);
+                            return out.toString();
                         }
                     }
                 }
