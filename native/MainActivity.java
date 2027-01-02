@@ -15,7 +15,12 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.database.ContentObserver;
 import android.database.Cursor;
+import android.media.MediaScannerConnection;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.hardware.Sensor;
@@ -66,6 +71,8 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -73,9 +80,25 @@ import java.util.Map;
 public class MainActivity extends BridgeActivity implements SensorEventListener {
 
     private static final int REQ_PERMS = 1001;
+    private static final int REQ_ACTIVITY_PERM = 1002;
     private SensorManager sensorManager;
     private int currentStepsToday = 0;
+    private boolean stepSensorRegistered = false;
+    private String activeStepSensorMode = "none";
+    private float accelGravity = 9.81f;
+    private float accelFiltered = 0f;
+    private long lastAccelStepMs = 0L;
+    private long lastJsStepPushMs = 0L;
     private final java.util.concurrent.ExecutorService io = java.util.concurrent.Executors.newFixedThreadPool(3);
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private ContentObserver mediaObserver;
+    private final Runnable mediaReloadRunnable = () -> {
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().evaluateJavascript(
+                "if(window.onClayMediaStoreChanged){window.onClayMediaStoreChanged();}", null
+            );
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -95,6 +118,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
 
         requestRuntimePermissions();
         initStepSensor();
+        registerMediaObserver();
 
         MusicService.listener = action -> runOnUiThread(() -> {
             if (this.bridge != null && this.bridge.getWebView() != null) {
@@ -128,6 +152,14 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         MusicService.listener = null;
         try {
             if (sensorManager != null) sensorManager.unregisterListener(this);
+            stepSensorRegistered = false;
+        } catch (Exception ignored) {}
+        try {
+            mainHandler.removeCallbacks(mediaReloadRunnable);
+            if (mediaObserver != null) {
+                getContentResolver().unregisterContentObserver(mediaObserver);
+                mediaObserver = null;
+            }
         } catch (Exception ignored) {}
         io.shutdownNow();
         super.onDestroy();
@@ -157,7 +189,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
-        if (code == REQ_PERMS) {
+        if (code == REQ_PERMS || code == REQ_ACTIVITY_PERM) {
             initStepSensor();
             if (this.bridge != null && this.bridge.getWebView() != null) {
                 runOnUiThread(() -> {
@@ -172,6 +204,11 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
     @Override
     public void onResume() {
         super.onResume();
+        if (!stepSensorRegistered || "no_permission".equals(activeStepSensorMode)) {
+            initStepSensor();
+        } else if (sensorManager != null) {
+            try { sensorManager.flush(this); } catch (Exception ignored) {}
+        }
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().postDelayed(() -> {
                 if (this.bridge != null && this.bridge.getWebView() != null) {
@@ -215,32 +252,173 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         }
     }
 
-    private void initStepSensor() {
+    private void registerMediaObserver() {
         try {
-            sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
-            if (sensorManager != null) {
-                Sensor stepSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
-                if (stepSensor != null) {
-                    sensorManager.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_UI);
+            if (mediaObserver != null) return;
+            mediaObserver = new ContentObserver(mainHandler) {
+                @Override
+                public void onChange(boolean selfChange) {
+                    mainHandler.removeCallbacks(mediaReloadRunnable);
+                    mainHandler.postDelayed(mediaReloadRunnable, 2000L);
+                }
+            };
+            getContentResolver().registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver);
+            getContentResolver().registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObserver);
+        } catch (Exception ignored) {}
+    }
+
+    private void collectMediaFiles(File dir, int depth, String[] exts, long minBytes, Set<String> seenPaths, List<File> found) {
+        if (dir == null || !dir.exists() || !dir.isDirectory() || depth > 2) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isHidden()) continue;
+            String name = f.getName();
+            if (name.startsWith(".")) continue;
+            if (f.isDirectory()) {
+                String lowerDir = name.toLowerCase(Locale.US);
+                if (lowerDir.equals("android") || lowerDir.equals("thumbnails") || lowerDir.equals(".thumbnails")) continue;
+                collectMediaFiles(f, depth + 1, exts, minBytes, seenPaths, found);
+            } else if (f.isFile() && f.length() >= minBytes) {
+                String abs = f.getAbsolutePath();
+                if (seenPaths.contains(abs)) continue;
+                String lower = name.toLowerCase(Locale.US);
+                for (String ext : exts) {
+                    if (lower.endsWith(ext)) {
+                        seenPaths.add(abs);
+                        found.add(f);
+                        break;
+                    }
                 }
             }
-        } catch (Exception ignored) {}
+        }
+    }
+
+    private boolean hasActivityRecognitionPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true;
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void initStepSensor() {
+        try {
+            if (sensorManager != null && stepSensorRegistered) {
+                try { sensorManager.unregisterListener(this); } catch (Exception ignored) {}
+                stepSensorRegistered = false;
+            }
+            sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+            if (sensorManager == null) {
+                activeStepSensorMode = "none";
+                return;
+            }
+            Sensor stepCounter = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
+            Sensor stepDetector = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR);
+            boolean hasPerm = hasActivityRecognitionPermission();
+
+            if (stepCounter != null) {
+                if (!hasPerm) {
+                    activeStepSensorMode = "no_permission";
+                    return;
+                }
+                boolean ok = sensorManager.registerListener(this, stepCounter, SensorManager.SENSOR_DELAY_UI, 0);
+                if (ok) {
+                    stepSensorRegistered = true;
+                    activeStepSensorMode = "counter";
+                    try { sensorManager.flush(this); } catch (Exception ignored) {}
+                    return;
+                }
+            }
+            if (stepDetector != null) {
+                if (!hasPerm) {
+                    activeStepSensorMode = "no_permission";
+                    return;
+                }
+                boolean ok = sensorManager.registerListener(this, stepDetector, SensorManager.SENSOR_DELAY_UI, 0);
+                if (ok) {
+                    stepSensorRegistered = true;
+                    activeStepSensorMode = "detector";
+                    return;
+                }
+            }
+            Sensor accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            if (accel != null) {
+                boolean ok = sensorManager.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI);
+                if (ok) {
+                    stepSensorRegistered = true;
+                    activeStepSensorMode = "accel";
+                    return;
+                }
+            }
+            activeStepSensorMode = "none";
+        } catch (Exception ignored) {
+            activeStepSensorMode = "none";
+        }
+    }
+
+    private void incrementStepAndSave() {
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        SharedPreferences prefs = getSharedPreferences("clayhub_steps", MODE_PRIVATE);
+        String savedDay = prefs.getString("day", "");
+        if (!today.equals(savedDay)) {
+            currentStepsToday = 0;
+            prefs.edit().putString("day", today).putInt("today_steps", 0).apply();
+        } else if (currentStepsToday == 0) {
+            currentStepsToday = prefs.getInt("today_steps", 0);
+        }
+        currentStepsToday++;
+        prefs.edit().putString("day", today).putInt("today_steps", currentStepsToday).apply();
+        pushStepsToWeb(currentStepsToday);
+    }
+
+    private void pushStepsToWeb(final int steps) {
+        long now = System.currentTimeMillis();
+        if (now - lastJsStepPushMs < 400L) return;
+        lastJsStepPushMs = now;
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            runOnUiThread(() -> {
+                if (this.bridge != null && this.bridge.getWebView() != null) {
+                    this.bridge.getWebView().evaluateJavascript(
+                        "if(window.onClayStepsUpdated){window.onClayStepsUpdated(" + steps + ");}", null
+                    );
+                }
+            });
+        }
     }
 
     @Override
     public void onSensorChanged(SensorEvent event) {
-        if (event.sensor.getType() == Sensor.TYPE_STEP_COUNTER && event.values.length > 0) {
+        if (event == null || event.sensor == null || event.values == null || event.values.length == 0) return;
+        int type = event.sensor.getType();
+        if (type == Sensor.TYPE_STEP_COUNTER) {
             int totalSinceBoot = (int) event.values[0];
             String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
             SharedPreferences prefs = getSharedPreferences("clayhub_steps", MODE_PRIVATE);
             String savedDay = prefs.getString("day", "");
             int baseSteps = prefs.getInt("base", -1);
+            int prevSteps = currentStepsToday;
             if (!today.equals(savedDay) || baseSteps < 0 || totalSinceBoot < baseSteps) {
                 baseSteps = totalSinceBoot;
                 prefs.edit().putString("day", today).putInt("base", baseSteps).putInt("today_steps", 0).apply();
             }
             currentStepsToday = Math.max(0, totalSinceBoot - baseSteps);
             prefs.edit().putString("day", today).putInt("today_steps", currentStepsToday).apply();
+            if (currentStepsToday != prevSteps) {
+                pushStepsToWeb(currentStepsToday);
+            }
+        } else if (type == Sensor.TYPE_STEP_DETECTOR) {
+            incrementStepAndSave();
+        } else if (type == Sensor.TYPE_ACCELEROMETER && event.values.length >= 3) {
+            float x = event.values[0];
+            float y = event.values[1];
+            float z = event.values[2];
+            float mag = (float) Math.sqrt(x * x + y * y + z * z);
+            accelGravity = 0.9f * accelGravity + 0.1f * mag;
+            float delta = mag - accelGravity;
+            accelFiltered = 0.6f * accelFiltered + 0.4f * delta;
+            long now = System.currentTimeMillis();
+            if (accelFiltered > 2.2f && (now - lastAccelStepMs) > 350L) {
+                lastAccelStepMs = now;
+                incrementStepAndSave();
+            }
         }
     }
 
@@ -567,8 +745,28 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         public boolean hasUsagePermission() {
             try {
                 AppOpsManager appOps = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
-                int mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.getPackageName());
-                return mode == AppOpsManager.MODE_ALLOWED;
+                if (appOps != null) {
+                    int mode;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        mode = appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.getPackageName());
+                    } else {
+                        mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.getPackageName());
+                    }
+                    if (mode == AppOpsManager.MODE_ALLOWED) return true;
+                    if (mode == AppOpsManager.MODE_DEFAULT) {
+                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.PACKAGE_USAGE_STATS) == PackageManager.PERMISSION_GRANTED) {
+                            return true;
+                        }
+                    }
+                }
+                // Fallback probe for MIUI/OEM ROMs where AppOps lags behind actual grant state
+                UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
+                if (usm != null) {
+                    long now = System.currentTimeMillis();
+                    List<UsageStats> probe = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 86400000L, now);
+                    if (probe != null && !probe.isEmpty()) return true;
+                }
+                return false;
             } catch (Exception e) {
                 return false;
             }
@@ -619,6 +817,9 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         @JavascriptInterface
         public int getStepsToday() {
             try {
+                if (sensorManager != null && stepSensorRegistered) {
+                    try { sensorManager.flush(MainActivity.this); } catch (Exception ignored) {}
+                }
                 String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
                 SharedPreferences prefs = ctx.getSharedPreferences("clayhub_steps", MODE_PRIVATE);
                 String savedDay = prefs.getString("day", "");
@@ -627,9 +828,39 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                     return 0;
                 }
                 int saved = prefs.getInt("today_steps", 0);
-                if (currentStepsToday == 0 && saved > 0) currentStepsToday = saved;
+                if (saved > currentStepsToday) currentStepsToday = saved;
             } catch (Exception ignored) {}
             return currentStepsToday;
+        }
+
+        @JavascriptInterface
+        public String getStepSensorStatus() {
+            if (!hasActivityRecognitionPermission() && "no_permission".equals(activeStepSensorMode)) {
+                return "no_permission";
+            }
+            return activeStepSensorMode != null ? activeStepSensorMode : "none";
+        }
+
+        @JavascriptInterface
+        public void requestActivityPermission() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasActivityRecognitionPermission()) {
+                        SharedPreferences p = getSharedPreferences("clayhub_steps", MODE_PRIVATE);
+                        boolean askedBefore = p.getBoolean("asked_activity_perm", false);
+                        if (!askedBefore || ActivityCompat.shouldShowRequestPermissionRationale(MainActivity.this, Manifest.permission.ACTIVITY_RECOGNITION)) {
+                            p.edit().putBoolean("asked_activity_perm", true).apply();
+                            ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.ACTIVITY_RECOGNITION}, REQ_ACTIVITY_PERM);
+                        } else {
+                            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                            intent.setData(Uri.fromParts("package", getPackageName(), null));
+                            startActivity(intent);
+                        }
+                    } else {
+                        initStepSensor();
+                    }
+                } catch (Exception ignored) {}
+            });
         }
 
         @JavascriptInterface
@@ -949,6 +1180,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         public String getOfflineMusicJson() {
             JSONArray arr = new JSONArray();
             Map<String, String> albumArtCache = new HashMap<>();
+            Set<String> seenPaths = new HashSet<>();
             try {
                 ContentResolver cr = ctx.getContentResolver();
                 Uri uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
@@ -961,10 +1193,15 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                     MediaStore.Audio.Media.DATA,
                     MediaStore.Audio.Media._ID
                 };
-                String sel = MediaStore.Audio.Media.IS_MUSIC + "!= 0 AND " + MediaStore.Audio.Media.DURATION + " > 15000";
+                String sel = "(" + MediaStore.Audio.Media.IS_MUSIC + " != 0 OR "
+                    + MediaStore.Audio.Media.DATA + " LIKE '%/Download/%' OR "
+                    + MediaStore.Audio.Media.DATA + " LIKE '%/Music/%' OR "
+                    + MediaStore.Audio.Media.DATA + " LIKE '%/Telegram/%') AND ("
+                    + MediaStore.Audio.Media.DURATION + " > 15000 OR "
+                    + MediaStore.Audio.Media.DURATION + " = 0 OR "
+                    + MediaStore.Audio.Media.DURATION + " IS NULL)";
                 Cursor c = cr.query(uri, proj, sel, null, MediaStore.Audio.Media.DATE_ADDED + " DESC");
                 if (c != null) {
-                    int limit = 0;
                     while (c.moveToNext()) {
                         String title = c.getString(0);
                         String artist = c.getString(1);
@@ -973,7 +1210,13 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                         long size = c.getLong(4);
                         String dataPath = c.getString(5);
                         if (dataPath == null) continue;
+                        String lowPath = dataPath.toLowerCase(Locale.US);
+                        if (lowPath.contains("/ringtones/") || lowPath.contains("/notifications/")
+                            || lowPath.contains("/alarms/") || lowPath.contains("/whatsapp voice notes/")
+                            || lowPath.contains("/callrecord") || lowPath.contains("/miui/sound_recorder")) continue;
                         File f = new File(dataPath);
+                        if (!f.exists() || f.length() < 150000L) continue;
+                        seenPaths.add(f.getAbsolutePath());
                         String folder = (f.getParentFile() != null) ? f.getParentFile().getName() : "Music";
                         String albName = (album != null && !album.equals("<unknown>")) ? album : folder;
 
@@ -992,15 +1235,49 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                         obj.put("title", title != null ? title : f.getName());
                         obj.put("artist", (artist != null && !artist.equals("<unknown>")) ? artist : "Unknown Artist");
                         obj.put("album", albName);
-                        obj.put("durationMs", dur);
+                        obj.put("durationMs", dur > 0 ? dur : 180000L);
                         obj.put("sizeMb", String.format(Locale.US, "%.1f", size / (1024.0 * 1024.0)));
                         obj.put("folder", folder);
                         obj.put("path", dataPath);
                         obj.put("artBase64", artB64);
                         arr.put(obj);
-                        limit++;
                     }
                     c.close();
+                }
+
+                // Direct folder fallback for newly downloaded songs not yet indexed by MediaStore
+                File root = Environment.getExternalStorageDirectory();
+                if (root != null && root.exists()) {
+                    String[] dirs = {"Download", "Music", "Telegram/Telegram Audio", "Documents", "ADM", "1DM", "Snaptube/download/SnapTube Audio", "VidMate/download"};
+                    String[] audioExts = {".mp3", ".m4a", ".flac", ".wav", ".aac", ".ogg", ".opus"};
+                    List<File> extra = new ArrayList<>();
+                    for (String d : dirs) {
+                        collectMediaFiles(new File(root, d), 0, audioExts, 200000L, seenPaths, extra);
+                    }
+                    Collections.sort(extra, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                    List<String> toScan = new ArrayList<>();
+                    for (File f : extra) {
+                        String p = f.getAbsolutePath();
+                        toScan.add(p);
+                        String folder = (f.getParentFile() != null) ? f.getParentFile().getName() : "Download";
+                        String artB64 = extractAudioArtBase64(p);
+                        JSONObject obj = new JSONObject();
+                        obj.put("mediaId", 0);
+                        obj.put("title", f.getName());
+                        obj.put("artist", "Unknown Artist");
+                        obj.put("album", folder);
+                        obj.put("durationMs", 180000L);
+                        obj.put("sizeMb", String.format(Locale.US, "%.1f", f.length() / (1024.0 * 1024.0)));
+                        obj.put("folder", folder);
+                        obj.put("path", p);
+                        obj.put("artBase64", artB64);
+                        arr.put(obj);
+                    }
+                    if (!toScan.isEmpty()) {
+                        try {
+                            MediaScannerConnection.scanFile(ctx, toScan.toArray(new String[0]), null, null);
+                        } catch (Exception ignored) {}
+                    }
                 }
             } catch (Exception ignored) {}
             return arr.toString();
@@ -1305,6 +1582,7 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         @JavascriptInterface
         public String getOfflineVideosJson() {
             JSONArray arr = new JSONArray();
+            Set<String> seenPaths = new HashSet<>();
             try {
                 ContentResolver cr = ctx.getContentResolver();
                 Uri uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
@@ -1317,7 +1595,6 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                 };
                 Cursor c = cr.query(uri, proj, null, null, MediaStore.Video.Media.DATE_ADDED + " DESC");
                 if (c != null) {
-                    int limit = 0;
                     while (c.moveToNext()) {
                         long mediaId = c.getLong(0);
                         String name = c.getString(1);
@@ -1326,6 +1603,8 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                         String dataPath = c.getString(4);
                         if (dataPath == null) continue;
                         File f = new File(dataPath);
+                        if (!f.exists()) continue;
+                        seenPaths.add(f.getAbsolutePath());
                         String folder = (f.getParentFile() != null) ? f.getParentFile().getName() : "Movies";
                         String thumbB64 = extractVideoThumbBase64(cr, mediaId, dataPath);
 
@@ -1338,9 +1617,41 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                         obj.put("path", dataPath);
                         obj.put("thumbBase64", thumbB64);
                         arr.put(obj);
-                        limit++;
                     }
                     c.close();
+                }
+
+                // Direct folder fallback for newly downloaded movies/videos not yet indexed by MediaStore
+                File root = Environment.getExternalStorageDirectory();
+                if (root != null && root.exists()) {
+                    String[] dirs = {"Download", "Movies", "DCIM", "Telegram/Telegram Video", "Documents", "ADM", "1DM", "Snaptube/download/SnapTube Video", "VidMate/download"};
+                    String[] videoExts = {".mp4", ".mkv", ".webm", ".avi", ".mov", ".3gp", ".ts", ".m4v"};
+                    List<File> extra = new ArrayList<>();
+                    for (String d : dirs) {
+                        collectMediaFiles(new File(root, d), 0, videoExts, 500000L, seenPaths, extra);
+                    }
+                    Collections.sort(extra, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                    List<String> toScan = new ArrayList<>();
+                    for (File f : extra) {
+                        String p = f.getAbsolutePath();
+                        toScan.add(p);
+                        String folder = (f.getParentFile() != null) ? f.getParentFile().getName() : "Movies";
+                        String thumbB64 = extractVideoThumbBase64(cr, 0L, p);
+                        JSONObject obj = new JSONObject();
+                        obj.put("mediaId", 0);
+                        obj.put("title", f.getName());
+                        obj.put("durationMs", 0L);
+                        obj.put("sizeMb", String.format(Locale.US, "%.1f", f.length() / (1024.0 * 1024.0)));
+                        obj.put("folder", folder);
+                        obj.put("path", p);
+                        obj.put("thumbBase64", thumbB64);
+                        arr.put(obj);
+                    }
+                    if (!toScan.isEmpty()) {
+                        try {
+                            MediaScannerConnection.scanFile(ctx, toScan.toArray(new String[0]), null, null);
+                        } catch (Exception ignored) {}
+                    }
                 }
             } catch (Exception ignored) {}
             return arr.toString();
