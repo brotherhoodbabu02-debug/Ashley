@@ -679,8 +679,28 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         public boolean hasUsagePermission() {
             try {
                 AppOpsManager appOps = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
-                int mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.getPackageName());
-                return mode == AppOpsManager.MODE_ALLOWED;
+                if (appOps != null) {
+                    int mode;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        mode = appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.getPackageName());
+                    } else {
+                        mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.getPackageName());
+                    }
+                    if (mode == AppOpsManager.MODE_ALLOWED) return true;
+                    if (mode == AppOpsManager.MODE_DEFAULT) {
+                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.PACKAGE_USAGE_STATS) == PackageManager.PERMISSION_GRANTED) {
+                            return true;
+                        }
+                    }
+                }
+                // Fallback probe for MIUI/OEM ROMs where AppOps lags behind actual grant state
+                UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
+                if (usm != null) {
+                    long now = System.currentTimeMillis();
+                    List<UsageStats> probe = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 86400000L, now);
+                    if (probe != null && !probe.isEmpty()) return true;
+                }
+                return false;
             } catch (Exception e) {
                 return false;
             }
