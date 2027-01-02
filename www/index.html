@@ -4030,6 +4030,14 @@
       const mobPct = Math.min(100, Math.round((mobUsed / state.mobileLimitMb) * 100));
       const maxSteps = 11000;
       const isMob = state.dataMode === 'mobile';
+      const stepSensorStatus = (window.ClayNative && window.ClayNative.getStepSensorStatus)
+        ? String(window.ClayNative.getStepSensorStatus())
+        : '';
+      const stepSensorBadge = stepSensorStatus === 'no_permission'
+        ? `<button type="button" id="grantActivityPermBtn" class="mt-2 inline-flex items-center gap-1.5 clay-btn clay-btn-coral px-3 py-1.5 text-[11px] font-extrabold cursor-pointer">🔓 Enable Physical Activity Permission</button>`
+        : (stepSensorStatus === 'counter' || stepSensorStatus === 'detector' || stepSensorStatus === 'accel')
+          ? `<div class="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Live Step Sensor Active (${stepSensorStatus === 'counter' ? 'Hardware Counter' : stepSensorStatus === 'detector' ? 'Step Detector' : 'Motion Sensor'})</div>`
+          : '';
 
       return `
         <!-- HEALTH STEPS HERO & CONTROLS -->
@@ -4038,6 +4046,7 @@
             <div>
               <div class="text-xs font-extrabold uppercase tracking-wider text-[#3e7b67] dark:text-[#86d2b6]">Daily Health & Walking 👟</div>
               <h2 class="text-3xl font-black mt-0.5">${state.stepsToday.toLocaleString()} <span class="text-base font-bold text-muted">/ ${state.stepGoal.toLocaleString()} steps</span></h2>
+              ${stepSensorBadge}
               <p class="text-xs text-muted font-bold mt-1">Distance: ${(state.stepsToday * 0.00075).toFixed(2)} km • Burned: ~${Math.round(state.stepsToday * 0.04)} kcal • Active: ${Math.round(state.stepsToday / 105)} mins</p>
             </div>
             <div class="flex flex-wrap gap-2">
@@ -4204,6 +4213,14 @@
       };
       const healthDataSaverBtn = document.getElementById('healthDataSaverBtn');
       if (healthDataSaverBtn) healthDataSaverBtn.addEventListener('click', toggleDataSaver);
+      const grantActivityPermBtn = document.getElementById('grantActivityPermBtn');
+      if (grantActivityPermBtn) {
+        grantActivityPermBtn.addEventListener('click', () => {
+          if (window.ClayNative && window.ClayNative.requestActivityPermission) {
+            window.ClayNative.requestActivityPermission();
+          }
+        });
+      }
 
       document.querySelectorAll('[data-add-steps]').forEach(btn => {
         btn.addEventListener('click', () => addSteps(Number(btn.getAttribute('data-add-steps'))));
@@ -5399,6 +5416,29 @@
       return `${m}:${String(s).padStart(2, '0')}`;
     }
 
+    window.onClayStepsUpdated = function(steps) {
+      const n = Math.max(0, Number(steps) || 0);
+      if (n !== state.stepsToday) {
+        state.stepsToday = n;
+        if (STEPS_WEEK.length > 0) STEPS_WEEK[STEPS_WEEK.length - 1].steps = n;
+        recordDailyHistorySnapshot();
+        if (state.view === 'dashboard' || state.view === 'health' || state.view === 'activity') {
+          renderView();
+        }
+      }
+    };
+    setInterval(() => {
+      if (document.hidden || !window.ClayNative || !window.ClayNative.getStepsToday) return;
+      if (state.view === 'dashboard' || state.view === 'health' || state.view === 'activity') {
+        try {
+          const s = Number(window.ClayNative.getStepsToday());
+          if (!isNaN(s) && s >= 0 && s !== state.stepsToday) {
+            window.onClayStepsUpdated(s);
+          }
+        } catch (e) {}
+      }
+    }, 6000);
+
     function syncNativeAndroidData(showNotice) {
       if (!window.ClayNative) return;
       state.isNativeAndroid = true;
@@ -5409,7 +5449,7 @@
         }
         if (window.ClayNative.getStepsToday) {
           const steps = Number(window.ClayNative.getStepsToday());
-          if (!isNaN(steps) && steps > 0) state.stepsToday = steps;
+          if (!isNaN(steps) && steps >= 0) state.stepsToday = steps;
         }
         if (window.ClayNative.hasUsagePermission) {
           state.hasUsageAccess = !!window.ClayNative.hasUsagePermission();
