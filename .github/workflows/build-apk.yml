@@ -64,8 +64,63 @@ jobs:
           mkdir -p android/app/src/main/java/com/clayhub/app
           cp native/*.java android/app/src/main/java/com/clayhub/app/
           if [ -d "native/res" ]; then
-            rm -f android/app/src/main/res/drawable*/ic_launcher_foreground.* android/app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml
+            rm -f android/app/src/main/res/drawable*/ic_launcher*.* android/app/src/main/res/mipmap*/ic_launcher*.*
             cp -rf native/res/* android/app/src/main/res/
+            echo "Copied pre-generated native/res icons."
+          fi
+
+      - name: Generate Custom Ashley App Icon from ashley-icon.png
+        run: |
+          ICON_SRC=""
+          if [ -f "ashley-icon.png" ]; then ICON_SRC="ashley-icon.png";
+          elif [ -f "assets/icon.png" ]; then ICON_SRC="assets/icon.png"; fi
+          if [ -n "$ICON_SRC" ]; then
+            python3 -c "import PIL" 2>/dev/null || pip install --quiet pillow
+            python3 - "$ICON_SRC" << 'PY'
+          import os, sys, glob
+          from PIL import Image, ImageDraw
+
+          src = sys.argv[1]
+          im = Image.open(src).convert("RGBA")
+          w, h = im.size
+          side = min(w, h)
+          left = (w - side) // 2
+          top = max(0, min(h - side, int((h - side) * 0.35)))
+          sq = im.crop((left, top, left + side, top + side))
+
+          res_root = "android/app/src/main/res"
+          # Remove every default Capacitor launcher icon first
+          for pat in ["drawable*/ic_launcher*.*", "mipmap*/ic_launcher*.*"]:
+              for f in glob.glob(os.path.join(res_root, pat)):
+                  os.remove(f)
+
+          densities = {"mdpi": (48, 108), "hdpi": (72, 162), "xhdpi": (96, 216), "xxhdpi": (144, 324), "xxxhdpi": (192, 432)}
+          def make_round(img_sq, sz):
+              r = img_sq.resize((sz, sz), Image.LANCZOS)
+              mask = Image.new("L", (sz, sz), 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, sz - 1, sz - 1), fill=255)
+              out = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+              out.paste(r, (0, 0), mask)
+              return out
+
+          for d, (leg, fg) in densities.items():
+              dd = os.path.join(res_root, f"mipmap-{d}")
+              os.makedirs(dd, exist_ok=True)
+              sq.resize((leg, leg), Image.LANCZOS).save(os.path.join(dd, "ic_launcher.png"), "PNG")
+              make_round(sq, leg).save(os.path.join(dd, "ic_launcher_round.png"), "PNG")
+              sq.resize((fg, fg), Image.LANCZOS).save(os.path.join(dd, "ic_launcher_foreground.png"), "PNG")
+
+          anydpi = os.path.join(res_root, "mipmap-anydpi-v26")
+          os.makedirs(anydpi, exist_ok=True)
+          axml = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/ashley_icon_bg" />\n    <foreground android:drawable="@mipmap/ic_launcher_foreground" />\n</adaptive-icon>\n'
+          open(os.path.join(anydpi, "ic_launcher.xml"), "w", encoding="utf-8").write(axml)
+          open(os.path.join(anydpi, "ic_launcher_round.xml"), "w", encoding="utf-8").write(axml)
+
+          vdir = os.path.join(res_root, "values")
+          os.makedirs(vdir, exist_ok=True)
+          open(os.path.join(vdir, "ashley_icon_colors.xml"), "w", encoding="utf-8").write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ashley_icon_bg">#FBF6EF</color>\n</resources>\n')
+          print("Custom Ashley App Icon installed across all Android densities from " + src)
+          PY
           fi
 
       - name: Add Media, Usage & Health permissions to AndroidManifest.xml
