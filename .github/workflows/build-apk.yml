@@ -30,6 +30,14 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Bundle Tailwind CSS Offline into APK
+        run: |
+          curl -fsSL https://cdn.tailwindcss.com/3.4.17 -o www/tailwind.min.js || true
+          if [ -s www/tailwind.min.js ]; then
+            sed -i 's|https://cdn.tailwindcss.com/3.4.17|tailwind.min.js|g' www/index.html
+            echo "Bundled Tailwind CSS offline into APK."
+          fi
+
       - name: Generate Android project with Capacitor
         run: |
           if [ ! -d "android" ]; then
