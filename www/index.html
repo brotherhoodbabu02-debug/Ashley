@@ -315,6 +315,26 @@
   </style>
 </head>
 <body class="p-0 md:p-4 lg:p-6">
+  <div id="clayBootSplash" style="position:fixed;inset:0;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#FBF6EF;color:#3d322c;transition:opacity 0.2s ease;">
+    <div style="width:74px;height:74px;border-radius:24px;background:linear-gradient(135deg,#f69b7b,#e06d4d);box-shadow:8px 8px 20px rgba(224,109,77,0.32),-6px -6px 16px rgba(255,255,255,0.8);display:flex;align-items:center;justify-content:center;font-size:34px;">🎧</div>
+    <div style="font-family:system-ui,-apple-system,sans-serif;font-weight:900;font-size:20px;letter-spacing:-0.02em;">ClayHub</div>
+  </div>
+  <script>
+    (function(){
+      try {
+        var p = JSON.parse(localStorage.getItem('clayhub_prefs') || '{}');
+        if (p && p.darkMode) {
+          var sp = document.getElementById('clayBootSplash');
+          if (sp) { sp.style.background = '#1D1B1E'; sp.style.color = '#f5eee9'; }
+          document.body.classList.add('dark');
+        }
+      } catch(e) {}
+      setTimeout(function(){
+        var sp = document.getElementById('clayBootSplash');
+        if (sp) { sp.style.opacity = '0'; setTimeout(function(){ if (sp && sp.parentNode) sp.remove(); }, 220); }
+      }, 1400);
+    })();
+  </script>
   <div class="clay-shell w-full md:max-w-6xl md:mx-auto rounded-none md:rounded-[32px] overflow-x-hidden flex flex-col md:flex-row min-h-screen md:min-h-[calc(100vh-2rem)] relative pb-28 md:pb-0">
 
     <!-- DESKTOP / TABLET SIDEBAR -->
@@ -370,7 +390,7 @@
 
           <button id="notifBtn" type="button" class="clay-pill w-10 h-10 flex items-center justify-center shrink-0 relative text-lg hover:scale-105 cursor-pointer" title="Notifications" aria-label="Notifications">
             🔔
-            <span id="notifBadge" class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-[#ef6c57] text-white text-[10px] font-black flex items-center justify-center shadow">3</span>
+            <span id="notifBadge" class="hidden absolute -top-1 -right-1 w-5 h-5 rounded-full bg-[#ef6c57] text-white text-[10px] font-black flex items-center justify-center shadow"></span>
           </button>
 
           <button id="headerSettingsBtn" type="button" class="clay-pill w-10 h-10 flex items-center justify-center shrink-0 text-[#4a3f3a] dark:text-white hover:scale-105 cursor-pointer" title="Settings" aria-label="Settings">
@@ -395,25 +415,25 @@
     <!-- FLOATING MINI PLAYER -->
     <div id="miniPlayer" class="fixed md:absolute bottom-[86px] md:bottom-4 left-3 right-3 md:left-[264px] lg:left-[280px] md:right-6 z-30 clay-card px-3.5 py-2 flex items-center gap-3">
       <button id="expandPlayerBtn" type="button" class="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer" title="Open Full Music Player">
-      <div id="playerArt" class="w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center text-xl shadow-inner font-bold text-white" style="background: linear-gradient(135deg, #f79d79, #c084fc);">
-        🌇
+      <div id="playerArt" class="w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center text-xl shadow-inner font-bold text-white" style="background: linear-gradient(135deg, #629f95, #47857b);">
+        🎵
       </div>
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
-          <div id="playerTitle" class="font-extrabold text-sm truncate">Sunset Drive</div>
+          <div id="playerTitle" class="font-extrabold text-sm truncate">ClayHub Music</div>
           <div id="playerEq" class="hidden items-end gap-0.5 h-4 shrink-0">
             <span class="w-1 bg-[#f28a63] rounded-full eq-1"></span>
             <span class="w-1 bg-[#629f95] rounded-full eq-2"></span>
             <span class="w-1 bg-[#f4b942] rounded-full eq-3"></span>
           </div>
         </div>
-        <div id="playerArtist" class="text-xs text-muted font-semibold truncate">Lofi Chill • 3:24</div>
+        <div id="playerArtist" class="text-xs text-muted font-semibold truncate">Tap Music to play</div>
       </div>
       </button>
       <div class="hidden sm:flex items-center gap-2 w-32 lg:w-44 shrink-0">
         <span id="playerElapsed" class="text-[10px] text-muted font-bold w-7">0:00</span>
         <input id="playerSeek" type="range" min="0" max="100" value="0" class="w-full h-1.5 accent-[#f28a63] cursor-pointer" aria-label="Seek track" />
-        <span id="playerDuration" class="text-[10px] text-muted font-bold w-7 text-right">3:24</span>
+        <span id="playerDuration" class="text-[10px] text-muted font-bold w-7 text-right">0:00</span>
       </div>
 
       <div class="flex items-center gap-1.5 shrink-0">
@@ -856,6 +876,11 @@
         if (Array.isArray(state.habits)) state.habits.forEach(h => { h.done = false; });
         APPS_USAGE.length = 0;
         DATA_APPS.length = 0;
+        try {
+          localStorage.setItem('clayhub_cache_stats', JSON.stringify({
+            dateKey: nowKey, stepsToday: 0, batteryLevel: state.batteryLevel || 0, phonePickups: 0, unlocksToday: 0, screenTimeMin: 0
+          }));
+        } catch (e) {}
         savePersistedState();
         rebuildRealChartsFromHistory();
         if (window.ClayNative && typeof syncNativeAndroidData === 'function') {
@@ -4030,6 +4055,14 @@
       const mobPct = Math.min(100, Math.round((mobUsed / state.mobileLimitMb) * 100));
       const maxSteps = 11000;
       const isMob = state.dataMode === 'mobile';
+      const stepSensorStatus = (window.ClayNative && window.ClayNative.getStepSensorStatus)
+        ? String(window.ClayNative.getStepSensorStatus())
+        : '';
+      const stepSensorBadge = stepSensorStatus === 'no_permission'
+        ? `<button type="button" id="grantActivityPermBtn" class="mt-2 inline-flex items-center gap-1.5 clay-btn clay-btn-coral px-3 py-1.5 text-[11px] font-extrabold cursor-pointer">🔓 Enable Physical Activity Permission</button>`
+        : (stepSensorStatus === 'counter' || stepSensorStatus === 'detector' || stepSensorStatus === 'accel')
+          ? `<div class="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Live Step Sensor Active (${stepSensorStatus === 'counter' ? 'Hardware Counter' : stepSensorStatus === 'detector' ? 'Step Detector' : 'Motion Sensor'})</div>`
+          : '';
 
       return `
         <!-- HEALTH STEPS HERO & CONTROLS -->
@@ -4038,6 +4071,7 @@
             <div>
               <div class="text-xs font-extrabold uppercase tracking-wider text-[#3e7b67] dark:text-[#86d2b6]">Daily Health & Walking 👟</div>
               <h2 class="text-3xl font-black mt-0.5">${state.stepsToday.toLocaleString()} <span class="text-base font-bold text-muted">/ ${state.stepGoal.toLocaleString()} steps</span></h2>
+              ${stepSensorBadge}
               <p class="text-xs text-muted font-bold mt-1">Distance: ${(state.stepsToday * 0.00075).toFixed(2)} km • Burned: ~${Math.round(state.stepsToday * 0.04)} kcal • Active: ${Math.round(state.stepsToday / 105)} mins</p>
             </div>
             <div class="flex flex-wrap gap-2">
@@ -4204,6 +4238,14 @@
       };
       const healthDataSaverBtn = document.getElementById('healthDataSaverBtn');
       if (healthDataSaverBtn) healthDataSaverBtn.addEventListener('click', toggleDataSaver);
+      const grantActivityPermBtn = document.getElementById('grantActivityPermBtn');
+      if (grantActivityPermBtn) {
+        grantActivityPermBtn.addEventListener('click', () => {
+          if (window.ClayNative && window.ClayNative.requestActivityPermission) {
+            window.ClayNative.requestActivityPermission();
+          }
+        });
+      }
 
       document.querySelectorAll('[data-add-steps]').forEach(btn => {
         btn.addEventListener('click', () => addSteps(Number(btn.getAttribute('data-add-steps'))));
@@ -5399,6 +5441,139 @@
       return `${m}:${String(s).padStart(2, '0')}`;
     }
 
+    window.onClayStepsUpdated = function(steps) {
+      const n = Math.max(0, Number(steps) || 0);
+      if (n !== state.stepsToday) {
+        state.stepsToday = n;
+        if (STEPS_WEEK.length > 0) STEPS_WEEK[STEPS_WEEK.length - 1].steps = n;
+        recordDailyHistorySnapshot();
+        if (state.view === 'dashboard' || state.view === 'health' || state.view === 'activity') {
+          renderView();
+        }
+      }
+    };
+    function refreshLiveStatsOnly() {
+      if (!window.ClayNative) return;
+      try {
+        checkDailyRollover();
+        let changed = false;
+        if (window.ClayNative.getBatteryLevel) {
+          const bat = Number(window.ClayNative.getBatteryLevel());
+          if (!isNaN(bat) && bat > 0 && bat !== state.batteryLevel) {
+            state.batteryLevel = bat;
+            changed = true;
+          }
+        }
+        if (window.ClayNative.getStepsToday) {
+          const stp = Number(window.ClayNative.getStepsToday());
+          if (!isNaN(stp) && stp >= 0 && stp !== state.stepsToday) {
+            state.stepsToday = stp;
+            if (STEPS_WEEK.length > 0) STEPS_WEEK[STEPS_WEEK.length - 1].steps = stp;
+            changed = true;
+          }
+        }
+        if (window.ClayNative.hasUsagePermission) {
+          const hasU = !!window.ClayNative.hasUsagePermission();
+          if (hasU !== state.hasUsageAccess) {
+            state.hasUsageAccess = hasU;
+            changed = true;
+          }
+        }
+        if (state.hasUsageAccess && window.ClayNative.getUsageStatsJson) {
+          const uData = JSON.parse(window.ClayNative.getUsageStatsJson() || '{}');
+          if (typeof uData.unlocks === 'number' && uData.unlocks !== state.phonePickups) {
+            state.phonePickups = uData.unlocks;
+            changed = true;
+          }
+          if (typeof uData.totalMobileMb === 'number' && uData.totalMobileMb !== state.realMobileMb) {
+            state.realMobileMb = uData.totalMobileMb;
+            changed = true;
+          }
+          if (typeof uData.totalWifiMb === 'number' && uData.totalWifiMb !== state.realWifiMb) {
+            state.realWifiMb = uData.totalWifiMb;
+            changed = true;
+          }
+          if (Array.isArray(uData.apps)) {
+            APPS_USAGE.length = 0;
+            uData.apps.forEach((a, idx) => {
+              APPS_USAGE.push({
+                id: 'nat_app_' + idx,
+                pkg: a.pkg || '',
+                name: a.name || a.pkg || 'App',
+                category: 'Phone',
+                icon: a.icon || '📱',
+                color: GRADIENTS_POOL[idx % GRADIENTS_POOL.length],
+                minutesToday: Math.max(1, Number(a.minutes) || 1),
+                limitMin: 90,
+                opensToday: Math.max(1, Number(a.opens) || 1),
+                dataMb: Number(a.dataMb || 0),
+                mobileMb: Number(a.mobileMb || 0),
+                wifiMb: Number(a.wifiMb || 0),
+                locked: false,
+                status: 'Live'
+              });
+            });
+            changed = true;
+          }
+          if (Array.isArray(uData.dataApps)) {
+            DATA_APPS.length = 0;
+            uData.dataApps.forEach((da, idx) => {
+              DATA_APPS.push({
+                id: 'nat_d_' + idx,
+                pkg: da.pkg || '',
+                name: da.name || da.pkg || 'App',
+                icon: da.icon || '📱',
+                mobileMb: Number(da.mobileMb || 0),
+                wifiMb: Number(da.wifiMb || 0),
+                color: GRADIENTS_POOL[idx % GRADIENTS_POOL.length]
+              });
+            });
+            changed = true;
+          }
+        }
+        recordDailyHistorySnapshot();
+        try {
+          localStorage.setItem('clayhub_cache_stats', JSON.stringify({
+            dateKey: getTodayDateKey(),
+            stepsToday: state.stepsToday || 0,
+            batteryLevel: state.batteryLevel || 0,
+            phonePickups: state.phonePickups || 0,
+            unlocksToday: state.phonePickups || 0,
+            screenTimeMin: getTotalScreenMins() || 0
+          }));
+        } catch (e) {}
+        if (changed && (state.view === 'dashboard' || state.view === 'health' || state.view === 'activity')) {
+          renderView();
+        }
+      } catch (e) {}
+    }
+
+    window.onClayMediaStoreChanged = function () {
+      if (window.ClayNative && window.ClayNative.loadLibrary) {
+        try { window.ClayNative.loadLibrary('music'); } catch (e) {}
+        try { window.ClayNative.loadLibrary('video'); } catch (e) {}
+      }
+    };
+
+    // Fast 6s step refresh while viewing stats tabs
+    setInterval(() => {
+      if (document.hidden || !window.ClayNative || !window.ClayNative.getStepsToday) return;
+      if (state.view === 'dashboard' || state.view === 'health' || state.view === 'activity') {
+        try {
+          const s = Number(window.ClayNative.getStepsToday());
+          if (!isNaN(s) && s >= 0 && s !== state.stepsToday) {
+            window.onClayStepsUpdated(s);
+          }
+        } catch (e) {}
+      }
+    }, 6000);
+
+    // Periodic 30s live refresh for App Usage, Data Usage, Battery & Steps + 24h midnight check
+    setInterval(() => {
+      if (document.hidden || !window.ClayNative) return;
+      refreshLiveStatsOnly();
+    }, 30000);
+
     function syncNativeAndroidData(showNotice) {
       if (!window.ClayNative) return;
       state.isNativeAndroid = true;
@@ -5409,7 +5584,7 @@
         }
         if (window.ClayNative.getStepsToday) {
           const steps = Number(window.ClayNative.getStepsToday());
-          if (!isNaN(steps) && steps > 0) state.stepsToday = steps;
+          if (!isNaN(steps) && steps >= 0) state.stepsToday = steps;
         }
         if (window.ClayNative.hasUsagePermission) {
           state.hasUsageAccess = !!window.ClayNative.hasUsagePermission();
@@ -5592,10 +5767,12 @@
         }
         try {
           localStorage.setItem('clayhub_cache_stats', JSON.stringify({
+            dateKey: getTodayDateKey(),
             stepsToday: state.stepsToday || 0,
             batteryLevel: state.batteryLevel || 0,
-            unlocksToday: state.unlocksToday || 0,
-            screenTimeMin: state.screenTimeMin || 0
+            phonePickups: state.phonePickups || 0,
+            unlocksToday: state.phonePickups || 0,
+            screenTimeMin: getTotalScreenMins() || 0
           }));
         } catch (e) {}
         if (window.ClayNative.setNativeEqPreset && state.eqPreset) {
@@ -5844,7 +6021,7 @@
         renderView();
       } catch (e) {}
     }
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkDailyRollover(); syncFromNativeAudioState(); } });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkDailyRollover(); refreshLiveStatsOnly(); syncFromNativeAudioState(); } });
     window.addEventListener('focus', () => syncFromNativeAudioState());
 
     window.onClayNativeAudioEvent = function (action) {
@@ -6043,6 +6220,9 @@
           const b = Number(window.ClayNative.getBatteryLevel());
           if (!isNaN(b) && b > 0) state.batteryLevel = b;
         }
+        if (window.ClayNative.hasUsagePermission) {
+          state.hasUsageAccess = !!window.ClayNative.hasUsagePermission();
+        }
         if (window.ClayNative.getStepsToday) {
           const stp = Number(window.ClayNative.getStepsToday());
           if (!isNaN(stp) && stp >= 0) state.stepsToday = stp;
@@ -6130,9 +6310,16 @@
         const isPrimary = btn.id && /(play|pause|next|prev|shuffle|fav)/i.test(btn.id);
         try { window.ClayNative.haptic(isPrimary ? 'medium' : 'tick'); } catch (err) {}
       }, { passive: true });
-      syncFromNativeAudioState();
-      syncNativeAndroidData(false);
+      try { syncFromNativeAudioState(); } catch (e) {}
+      try { syncNativeAndroidData(false); } catch (e) {}
     }
+    requestAnimationFrame(() => {
+      const sp = document.getElementById('clayBootSplash');
+      if (sp) {
+        sp.style.opacity = '0';
+        setTimeout(() => { if (sp && sp.parentNode) sp.remove(); }, 220);
+      }
+    });
   </script>
 </body>
 </html>
