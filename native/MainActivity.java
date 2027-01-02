@@ -34,6 +34,11 @@ import android.provider.Settings;
 import android.util.Base64;
 import android.util.Size;
 import android.webkit.JavascriptInterface;
+import android.graphics.Color;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsetsController;
 import android.webkit.WebView;
 
 import androidx.activity.OnBackPressedCallback;
@@ -76,9 +81,16 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        applySystemBars(false);
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView wv = this.bridge.getWebView();
             wv.addJavascriptInterface(new ClayNativeBridge(this), "ClayNative");
+            wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            wv.setVerticalScrollBarEnabled(false);
+            wv.setHorizontalScrollBarEnabled(false);
+            wv.setHapticFeedbackEnabled(true);
+            wv.setLongClickable(false);
+            wv.setOnLongClickListener(v -> true);
         }
 
         requestRuntimePermissions();
@@ -119,6 +131,27 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
         } catch (Exception ignored) {}
         io.shutdownNow();
         super.onDestroy();
+    }
+
+    private void applySystemBars(boolean dark) {
+        try {
+            Window w = getWindow();
+            int bg = dark ? Color.parseColor("#1D1B1E") : Color.parseColor("#FBF6EF");
+            w.setStatusBarColor(bg);
+            w.setNavigationBarColor(bg);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsetsController ctrl = w.getInsetsController();
+                if (ctrl != null) {
+                    int lightMask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    ctrl.setSystemBarsAppearance(dark ? 0 : lightMask, lightMask);
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                int flags = w.getDecorView().getSystemUiVisibility();
+                int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                w.getDecorView().setSystemUiVisibility(dark ? (flags & ~lightFlags) : (flags | lightFlags));
+            }
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -550,6 +583,26 @@ public class MainActivity extends BridgeActivity implements SensorEventListener 
                     ctx.startActivity(intent);
                 } catch (Exception ignored) {}
             });
+        }
+
+        @JavascriptInterface
+        public void haptic(String style) {
+            runOnUiThread(() -> {
+                try {
+                    View v = (MainActivity.this.bridge != null && MainActivity.this.bridge.getWebView() != null)
+                        ? MainActivity.this.bridge.getWebView()
+                        : getWindow().getDecorView();
+                    int code = HapticFeedbackConstants.CLOCK_TICK;
+                    if ("medium".equals(style)) code = HapticFeedbackConstants.VIRTUAL_KEY;
+                    else if ("heavy".equals(style)) code = HapticFeedbackConstants.LONG_PRESS;
+                    v.performHapticFeedback(code, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void setSystemBarTheme(boolean dark) {
+            runOnUiThread(() -> applySystemBars(dark));
         }
 
         @JavascriptInterface
