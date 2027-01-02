@@ -5632,10 +5632,12 @@
         }
         try {
           localStorage.setItem('clayhub_cache_stats', JSON.stringify({
+            dateKey: getTodayDateKey(),
             stepsToday: state.stepsToday || 0,
             batteryLevel: state.batteryLevel || 0,
-            unlocksToday: state.unlocksToday || 0,
-            screenTimeMin: state.screenTimeMin || 0
+            phonePickups: state.phonePickups || 0,
+            unlocksToday: state.phonePickups || 0,
+            screenTimeMin: getTotalScreenMins() || 0
           }));
         } catch (e) {}
         if (window.ClayNative.setNativeEqPreset && state.eqPreset) {
@@ -6083,6 +6085,9 @@
           const b = Number(window.ClayNative.getBatteryLevel());
           if (!isNaN(b) && b > 0) state.batteryLevel = b;
         }
+        if (window.ClayNative.hasUsagePermission) {
+          state.hasUsageAccess = !!window.ClayNative.hasUsagePermission();
+        }
         if (window.ClayNative.getStepsToday) {
           const stp = Number(window.ClayNative.getStepsToday());
           if (!isNaN(stp) && stp >= 0) state.stepsToday = stp;
@@ -6170,8 +6175,8 @@
         const isPrimary = btn.id && /(play|pause|next|prev|shuffle|fav)/i.test(btn.id);
         try { window.ClayNative.haptic(isPrimary ? 'medium' : 'tick'); } catch (err) {}
       }, { passive: true });
-      syncFromNativeAudioState();
-      syncNativeAndroidData(false);
+      try { syncFromNativeAudioState(); } catch (e) {}
+      try { syncNativeAndroidData(false); } catch (e) {}
     }
   </script>
 </body>
