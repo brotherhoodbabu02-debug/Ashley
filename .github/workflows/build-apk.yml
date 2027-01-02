@@ -1,4 +1,4 @@
-name: Build ClayHub Real Android APK
+name: Build Ashley Real Android APK
 
 on:
   push:
@@ -63,6 +63,10 @@ jobs:
         run: |
           mkdir -p android/app/src/main/java/com/clayhub/app
           cp native/*.java android/app/src/main/java/com/clayhub/app/
+          if [ -d "native/res" ]; then
+            rm -f android/app/src/main/res/drawable*/ic_launcher_foreground.* android/app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml
+            cp -rf native/res/* android/app/src/main/res/
+          fi
 
       - name: Add Media, Usage & Health permissions to AndroidManifest.xml
         run: |
@@ -117,20 +121,20 @@ jobs:
           ./gradlew assembleDebug
 
       - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk ClayHub-debug.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Ashley-debug.apk
 
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: ClayHub Latest APK
+          name: Ashley Latest APK
           body: "ClayHub Real Android APK with Live Screen Time, Offline Music/Video Auto-Scan, Steps & Battery."
-          files: ClayHub-debug.apk
+          files: Ashley-debug.apk
           make_latest: true
 
-      - name: Upload ClayHub APK Artifact
+      - name: Upload Ashley APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ClayHub-Android-APK
-          path: ClayHub-debug.apk
+          path: Ashley-debug.apk
           retention-days: 30
