@@ -498,13 +498,29 @@ public class MusicService extends Service {
 
     private void playFile(String path, int startSec) {
         try {
+            if (path == null || path.isEmpty() || !new java.io.File(path).exists()) {
+                playWhenReady = false;
+                resumeOnGain = false;
+                releasePlayer();
+                currentPath = "";
+                updateMediaSessionState();
+                emit("error");
+                return;
+            }
             if (mediaPlayer != null && path.equals(currentPath)) {
                 playWhenReady = true;
                 resumeOnGain = false;
                 if (!prepared) return;
-                requestPlaybackAudioFocus();
-                if (startSec > 0) mediaPlayer.seekTo(startSec * 1000);
-                mediaPlayer.start();
+                int af = requestPlaybackAudioFocus();
+                if (af == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    if (startSec > 0) mediaPlayer.seekTo(startSec * 1000);
+                    mediaPlayer.start();
+                } else if (af == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) {
+                    resumeOnGain = true;
+                    playWhenReady = false;
+                } else {
+                    playWhenReady = false;
+                }
                 updateMediaSessionMetadata();
                 updateMediaSessionState();
                 showForegroundNotif();
