@@ -65,22 +65,20 @@
       -webkit-touch-callout: none;
       -webkit-user-select: none;
       user-select: none;
-      touch-action: manipulation;
     }
     input, textarea, [contenteditable="true"] {
       -webkit-user-select: text;
       user-select: text;
     }
     html, body {
-      overscroll-behavior: none;
       scrollbar-width: none;
     }
     *::-webkit-scrollbar { display: none; width: 0; height: 0; }
-    button, .clay-btn, .clay-pill, .clay-card-hover {
-      transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 120ms ease, box-shadow 150ms ease;
+    .clay-btn {
+      transition: transform 110ms ease, opacity 110ms ease;
     }
-    button:active, .clay-btn:active, .clay-pill:active, .clay-card-hover:active {
-      transform: scale(0.96) !important;
+    .clay-btn:active {
+      transform: scale(0.97);
     }
     @keyframes nativeTabEnter {
       from { opacity: 0; transform: translateY(10px); }
@@ -300,8 +298,12 @@
         margin: 0 !important;
         padding: 0 !important;
         width: 100% !important;
-        overflow-x: hidden !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
         background: var(--bg-shell) !important;
+      }
+      body {
+        overflow-x: clip !important;
       }
       .clay-shell {
         border-radius: 0 !important;
@@ -365,7 +367,7 @@
     </aside>
 
     <!-- MAIN CONTENT AREA -->
-    <main class="flex-1 flex flex-col min-w-0 px-3.5 pt-3.5 pb-44 md:p-6 lg:p-7 md:pb-24 overflow-y-auto">
+    <main class="flex-1 flex flex-col min-w-0 px-3.5 pt-3.5 pb-44 md:p-6 lg:p-7 md:pb-24 md:overflow-y-auto">
       <!-- Top Header Bar -->
       <header class="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div class="flex items-center gap-3">
@@ -6303,12 +6305,11 @@
       if (window.ClayNative.setSystemBarTheme) {
         try { window.ClayNative.setSystemBarTheme(!!state.darkMode); } catch (e) {}
       }
-      document.addEventListener('pointerdown', (e) => {
+      document.addEventListener('click', (e) => {
         if (!window.ClayNative || !window.ClayNative.haptic) return;
-        const btn = e.target && e.target.closest ? e.target.closest('button, .clay-btn, .clay-pill, [data-tab], [data-play-track], [data-open-detail], [data-play-clip]') : null;
+        const btn = e.target && e.target.closest ? e.target.closest('[data-tab], #playPauseBtn, #prevTrackBtn, #nextTrackBtn, #npPlayBtn, #npShuffleBtn, #npRepeatBtn') : null;
         if (!btn) return;
-        const isPrimary = btn.id && /(play|pause|next|prev|shuffle|fav)/i.test(btn.id);
-        try { window.ClayNative.haptic(isPrimary ? 'medium' : 'tick'); } catch (err) {}
+        try { window.ClayNative.haptic('tick'); } catch (err) {}
       }, { passive: true });
       try { syncFromNativeAudioState(); } catch (e) {}
       try { syncNativeAndroidData(false); } catch (e) {}
