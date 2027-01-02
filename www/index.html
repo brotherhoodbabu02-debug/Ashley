@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>ClayHub — Music, Video, Apps & Activity Hub</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -62,6 +62,39 @@
     * {
       box-sizing: border-box;
       -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+      touch-action: manipulation;
+    }
+    input, textarea, [contenteditable="true"] {
+      -webkit-user-select: text;
+      user-select: text;
+    }
+    html, body {
+      overscroll-behavior: none;
+      scrollbar-width: none;
+    }
+    *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+    button, .clay-btn, .clay-pill, .clay-card-hover {
+      transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 120ms ease, box-shadow 150ms ease;
+    }
+    button:active, .clay-btn:active, .clay-pill:active, .clay-card-hover:active {
+      transform: scale(0.96) !important;
+    }
+    @keyframes nativeTabEnter {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .native-tab-enter {
+      animation: nativeTabEnter 210ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes nativeSheetUp {
+      from { opacity: 0.4; transform: translateY(36px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    #nowPlayingSheet:not(.hidden) {
+      animation: nativeSheetUp 240ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     body {
@@ -711,6 +744,9 @@
           document.body.classList.toggle('dark', state.darkMode);
           const tb = document.getElementById('themeToggleBtn');
           if (tb) tb.textContent = state.darkMode ? '☀️' : '🌙';
+          if (window.ClayNative && window.ClayNative.setSystemBarTheme) {
+            try { window.ClayNative.setSystemBarTheme(state.darkMode); } catch (e) {}
+          }
         }
         const savedPls = JSON.parse(localStorage.getItem('clayhub_playlists_v1') || 'null');
         if (Array.isArray(savedPls) && savedPls.length > 0) state.playlists = savedPls;
@@ -1830,6 +1866,14 @@
       if (mp) mp.classList.toggle('hidden', tabId === 'videos');
       renderNavs();
       renderView();
+      const vc = document.getElementById('viewContainer');
+      if (vc) {
+        vc.classList.remove('native-tab-enter');
+        void vc.offsetWidth;
+        vc.classList.add('native-tab-enter');
+      }
+      const mainEl = document.querySelector('main');
+      if (mainEl) mainEl.scrollTop = 0;
     }
 
     // =====================================================
@@ -5270,6 +5314,9 @@
       document.body.classList.toggle('dark', state.darkMode);
       const tb = document.getElementById('themeToggleBtn');
       if (tb) tb.textContent = state.darkMode ? '☀️' : '🌙';
+      if (window.ClayNative && window.ClayNative.setSystemBarTheme) {
+        try { window.ClayNative.setSystemBarTheme(state.darkMode); } catch (e) {}
+      }
       savePersistedState();
       if (state.activeTab === 'settings') renderView();
     }
@@ -6072,7 +6119,20 @@
     renderView();
     updateMiniPlayer();
     updateNotifBadge();
-    if (window.ClayNative) { syncFromNativeAudioState(); syncNativeAndroidData(false); }
+    if (window.ClayNative) {
+      if (window.ClayNative.setSystemBarTheme) {
+        try { window.ClayNative.setSystemBarTheme(!!state.darkMode); } catch (e) {}
+      }
+      document.addEventListener('pointerdown', (e) => {
+        if (!window.ClayNative || !window.ClayNative.haptic) return;
+        const btn = e.target && e.target.closest ? e.target.closest('button, .clay-btn, .clay-pill, [data-tab], [data-play-track], [data-open-detail], [data-play-clip]') : null;
+        if (!btn) return;
+        const isPrimary = btn.id && /(play|pause|next|prev|shuffle|fav)/i.test(btn.id);
+        try { window.ClayNative.haptic(isPrimary ? 'medium' : 'tick'); } catch (err) {}
+      }, { passive: true });
+      syncFromNativeAudioState();
+      syncNativeAndroidData(false);
+    }
   </script>
 </body>
 </html>
